@@ -1,0 +1,27 @@
+modLoader="javafml"
+loaderVersion="[1,)"
+license="All Rights Reserved"
+
+[[mods]]
+modId="citizenpersonnage"
+version="${mod_version}"
+displayName="Citizen Personnage"
+authors="Citizen"
+description='''Creation de personnage obligatoire avant d'entrer dans le royaume : tete, corps et jambes parmi 2000 skins, prenom et nom, puis direction le bureau du recensement.'''
+
+[[mixins]]
+config="citizenpersonnage.mixins.json"
+
+[[dependencies.citizenpersonnage]]
+    modId="neoforge"
+    type="required"
+    versionRange="[21.1.215,)"
+    ordering="NONE"
+    side="BOTH"
+
+[[dependencies.citizenpersonnage]]
+    modId="minecraft"
+    type="required"
+    versionRange="[1.21.1]"
+    ordering="NONE"
+    side="BOTH"
