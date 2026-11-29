@@ -14,6 +14,7 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
 import net.neoforged.neoforge.network.registration.PayloadRegistrar;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -21,11 +22,16 @@ import java.util.UUID;
 public final class Network {
     private Network() {}
 
-    /** Serveur → client : ouvre l'écran de création (erreur vide = première ouverture). */
-    public record OuvrirCreation(String erreur) implements CustomPacketPayload {
+    /**
+     * Serveur → client : ouvre l'écran de création (erreur vide = première ouverture).
+     * annulable = personnage supplémentaire (le joueur peut fermer l'écran).
+     */
+    public record OuvrirCreation(String erreur, boolean annulable) implements CustomPacketPayload {
         public static final Type<OuvrirCreation> TYPE = new Type<>(CitizenPersonnage.id("ouvrir_creation"));
-        public static final StreamCodec<ByteBuf, OuvrirCreation> CODEC =
-                ByteBufCodecs.stringUtf8(256).map(OuvrirCreation::new, OuvrirCreation::erreur);
+        public static final StreamCodec<ByteBuf, OuvrirCreation> CODEC = StreamCodec.composite(
+                ByteBufCodecs.stringUtf8(256), OuvrirCreation::erreur,
+                ByteBufCodecs.BOOL, OuvrirCreation::annulable,
+                OuvrirCreation::new);
 
         @Override
         public Type<? extends CustomPacketPayload> type() {
@@ -60,6 +66,57 @@ public final class Network {
         }
     }
 
+    /**
+     * Serveur → client : ouvre l'écran de choix du personnage (joueurs avec plusieurs personnages).
+     * obligatoire = à la connexion, l'écran ne peut pas être fermé sans choisir.
+     */
+    public record OuvrirChoix(List<Personnage> liste, int actif, int max, boolean obligatoire, String message)
+            implements CustomPacketPayload {
+        public static final Type<OuvrirChoix> TYPE = new Type<>(CitizenPersonnage.id("ouvrir_choix"));
+        public static final StreamCodec<ByteBuf, OuvrirChoix> CODEC = StreamCodec.composite(
+                Personnage.STREAM_CODEC.apply(ByteBufCodecs.list(32)), OuvrirChoix::liste,
+                ByteBufCodecs.VAR_INT, OuvrirChoix::actif,
+                ByteBufCodecs.VAR_INT, OuvrirChoix::max,
+                ByteBufCodecs.BOOL, OuvrirChoix::obligatoire,
+                ByteBufCodecs.stringUtf8(256), OuvrirChoix::message,
+                OuvrirChoix::new);
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    /** Client → serveur : action dans l'écran de choix. */
+    public record ActionChoix(int action, int index) implements CustomPacketPayload {
+        public static final int JOUER = 0;
+        public static final int NOUVEAU = 1;
+        public static final int SUPPRIMER = 2;
+        public static final int FERMER = 3;
+        public static final Type<ActionChoix> TYPE = new Type<>(CitizenPersonnage.id("action_choix"));
+        public static final StreamCodec<ByteBuf, ActionChoix> CODEC = StreamCodec.composite(
+                ByteBufCodecs.VAR_INT, ActionChoix::action,
+                ByteBufCodecs.VAR_INT, ActionChoix::index,
+                ActionChoix::new);
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    /** Client → serveur : le joueur ferme l'écran de création d'un personnage supplémentaire. */
+    public record AnnulerCreation() implements CustomPacketPayload {
+        public static final AnnulerCreation INSTANCE = new AnnulerCreation();
+        public static final Type<AnnulerCreation> TYPE = new Type<>(CitizenPersonnage.id("annuler_creation"));
+        public static final StreamCodec<ByteBuf, AnnulerCreation> CODEC = StreamCodec.unit(INSTANCE);
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
     /** Client → serveur : le joueur valide son personnage. */
     public record Creer(Personnage personnage) implements CustomPacketPayload {
         public static final Type<Creer> TYPE = new Type<>(CitizenPersonnage.id("creer"));
@@ -76,12 +133,20 @@ public final class Network {
         PayloadRegistrar r = event.registrar("1").optional();
         // Les lambdas « client » ne sont exécutées que côté client : aucune classe client n'est chargée sur le serveur.
         r.playToClient(OuvrirCreation.TYPE, OuvrirCreation.CODEC,
-                (p, ctx) -> ctx.enqueueWork(() -> fr.citizen.personnage.client.ClientHooks.ouvrirCreation(p.erreur())));
+                (p, ctx) -> ctx.enqueueWork(() -> fr.citizen.personnage.client.ClientHooks.ouvrirCreation(p.erreur(), p.annulable())));
+        r.playToClient(OuvrirChoix.TYPE, OuvrirChoix.CODEC,
+                (p, ctx) -> ctx.enqueueWork(() -> fr.citizen.personnage.client.ClientHooks.ouvrirChoix(p)));
         r.playToClient(Synchro.TYPE, Synchro.CODEC,
                 (p, ctx) -> ctx.enqueueWork(() -> fr.citizen.personnage.client.ClientHooks.synchro(p.personnages(), p.complet())));
         r.playToClient(Retrait.TYPE, Retrait.CODEC,
                 (p, ctx) -> ctx.enqueueWork(() -> fr.citizen.personnage.client.ClientHooks.retrait(p.joueur())));
         r.playToServer(Creer.TYPE, Creer.CODEC, Network::recevoirCreation);
+        r.playToServer(ActionChoix.TYPE, ActionChoix.CODEC, (p, ctx) -> ctx.enqueueWork(() -> {
+            if (ctx.player() instanceof ServerPlayer sp) ServerEvents.actionChoix(sp, p.action(), p.index(), true);
+        }));
+        r.playToServer(AnnulerCreation.TYPE, AnnulerCreation.CODEC, (p, ctx) -> ctx.enqueueWork(() -> {
+            if (ctx.player() instanceof ServerPlayer sp) ServerEvents.annulerCreation(sp);
+        }));
     }
 
     private static void recevoirCreation(Creer p, IPayloadContext ctx) {
