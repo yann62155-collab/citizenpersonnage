@@ -1,5 +1,6 @@
 package fr.citizen.personnage.server;
 
+import com.mojang.authlib.GameProfile;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
@@ -15,6 +16,7 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.EntityArgument;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
@@ -39,6 +41,7 @@ import net.neoforged.neoforge.event.level.BlockEvent;
 import net.neoforged.neoforge.event.tick.PlayerTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 
+import javax.annotation.Nullable;
 import java.util.Collection;
 import java.util.Map;
 import java.util.Random;
@@ -49,15 +52,41 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class ServerEvents {
     private ServerEvents() {}
 
-    /** Joueurs en cours de création → position où ils sont maintenus. */
-    private static final Map<UUID, Ancre> EN_CREATION = new ConcurrentHashMap<>();
+    /** Joueurs bloqués (création ou choix du personnage) → position où ils sont maintenus. */
+    private static final Map<UUID, Ancre> BLOQUES = new ConcurrentHashMap<>();
     private static final Random RANDOM = new Random();
     public static final String TAG_PERSISTANT = "CitizenPersonnage";
 
-    private record Ancre(Vec3 pos, float yaw, float pitch) {}
+    private enum Mode { CREATION_OBLIGATOIRE, CREATION_SUPPLEMENTAIRE, CHOIX }
 
+    private record Ancre(Vec3 pos, float yaw, float pitch, Mode mode) {}
+
+    /** Vrai tant que le joueur crée ou choisit son personnage (il ne peut pas jouer). */
     public static boolean enCreation(Player p) {
-        return EN_CREATION.containsKey(p.getUUID());
+        return BLOQUES.containsKey(p.getUUID());
+    }
+
+    private static void bloquer(ServerPlayer sp, Mode mode) {
+        Ancre a = BLOQUES.get(sp.getUUID());
+        Vec3 pos = a != null ? a.pos() : sp.position();
+        float yaw = a != null ? a.yaw() : sp.getYRot();
+        float pitch = a != null ? a.pitch() : sp.getXRot();
+        BLOQUES.put(sp.getUUID(), new Ancre(pos, yaw, pitch, mode));
+    }
+
+    @Nullable
+    private static Mode mode(ServerPlayer sp) {
+        Ancre a = BLOQUES.get(sp.getUUID());
+        return a == null ? null : a.mode();
+    }
+
+    /** Nombre maximum de personnages du joueur : autorisation admin, sinon staff, sinon 1. */
+    public static int maxPersonnages(ServerPlayer sp) {
+        int autorise = PersonnageData.get(sp.server).maxAutorise(sp.getUUID());
+        int max = 1;
+        if (autorise > 0) max = autorise;
+        if (sp.hasPermissions(2)) max = Math.max(max, Config.MAX_STAFF.get());
+        return max;
     }
 
     // ------------------------------------------------------------------ connexion
@@ -71,71 +100,167 @@ public final class ServerEvents {
         envoyer(sp, new Network.Synchro(new java.util.HashMap<>(data.tous()), true));
 
         Personnage p = data.get(sp.getUUID());
-        if (p != null) {
-            ecrireTagPersistant(sp, p);
-            sp.refreshDisplayName();
-            sp.refreshTabListName();
+        if (p == null) {
+            demarrerCreation(sp, "", false);
             return;
         }
-        demarrerCreation(sp, "");
+        ecrireTagPersistant(sp, p, data.nombre(sp.getUUID()));
+        sp.refreshDisplayName();
+        sp.refreshTabListName();
+        // Plusieurs personnages : il choisit avec lequel il entre dans le royaume.
+        if (data.nombre(sp.getUUID()) > 1 && aLeMod(sp)) {
+            bloquer(sp, Mode.CHOIX);
+            ouvrirChoix(sp, true, "");
+        } else if (data.nombre(sp.getUUID()) > 1) {
+            sp.sendSystemMessage(Component.literal("Tu joues " + p.nomComplet() + ". Pour changer : /personnage liste puis /personnage changer <numéro>")
+                    .withStyle(ChatFormatting.GOLD));
+        }
     }
 
     @SubscribeEvent
     public static void deconnexion(PlayerEvent.PlayerLoggedOutEvent event) {
-        EN_CREATION.remove(event.getEntity().getUUID());
+        BLOQUES.remove(event.getEntity().getUUID());
     }
 
-    private static void demarrerCreation(ServerPlayer sp, String erreur) {
-        EN_CREATION.putIfAbsent(sp.getUUID(), new Ancre(sp.position(), sp.getYRot(), sp.getXRot()));
+    /** supplementaire = personnage en plus (staff / joueur autorisé) : la création peut être annulée. */
+    private static void demarrerCreation(ServerPlayer sp, String erreur, boolean supplementaire) {
+        bloquer(sp, supplementaire ? Mode.CREATION_SUPPLEMENTAIRE : Mode.CREATION_OBLIGATOIRE);
         if (aLeMod(sp)) {
-            envoyer(sp, new Network.OuvrirCreation(erreur));
+            envoyer(sp, new Network.OuvrirCreation(erreur, supplementaire));
         } else {
             // Joueur sans le mod (console / Bedrock) : création par commande.
             if (!erreur.isEmpty()) sp.sendSystemMessage(Component.literal(erreur).withStyle(ChatFormatting.RED));
-            sp.sendSystemMessage(Component.literal("⚜ Création de ton personnage ⚜").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD));
+            sp.sendSystemMessage(Component.literal(supplementaire ? "⚜ Nouveau personnage ⚜" : "⚜ Création de ton personnage ⚜")
+                    .withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD));
             sp.sendSystemMessage(Component.literal("Choisis ta tête, ton corps et tes jambes (1 à " + SkinCatalog.COUNT + ") puis ton prénom et ton nom :")
                     .withStyle(ChatFormatting.YELLOW));
             sp.sendSystemMessage(Component.literal("/personnage creer <tête> <corps> <jambes> <Prénom> <Nom>").withStyle(ChatFormatting.WHITE));
             sp.sendSystemMessage(Component.literal("ou au hasard : /personnage aleatoire <Prénom> <Nom>").withStyle(ChatFormatting.WHITE));
             sp.sendSystemMessage(Component.literal("ou garder ton propre skin : /personnage monskin <Prénom> <Nom>").withStyle(ChatFormatting.WHITE));
+            if (supplementaire) {
+                sp.sendSystemMessage(Component.literal("Pour annuler : /personnage annuler").withStyle(ChatFormatting.GRAY));
+            }
         }
+    }
+
+    private static void ouvrirChoix(ServerPlayer sp, boolean obligatoire, String message) {
+        PersonnageData.Fiche f = PersonnageData.get(sp.server).fiche(sp.getUUID());
+        if (f == null) return;
+        envoyer(sp, new Network.OuvrirChoix(new java.util.ArrayList<>(f.liste()), f.actif(), maxPersonnages(sp), obligatoire, message));
     }
 
     // --------------------------------------------------------- création validée
 
     /** Valide et enregistre un personnage. Retourne null si OK, sinon le message d'erreur. */
     public static String creerPersonnage(ServerPlayer sp, Personnage brut, boolean depuisEcran) {
-        if (!enCreation(sp)) {
-            return "Ton personnage est déjà créé.";
+        Mode mode = mode(sp);
+        if (mode != Mode.CREATION_OBLIGATOIRE && mode != Mode.CREATION_SUPPLEMENTAIRE) {
+            return "Tu n'es pas en train de créer un personnage. Staff et joueurs autorisés : /personnage nouveau";
         }
+        boolean supplementaire = mode == Mode.CREATION_SUPPLEMENTAIRE;
         Personnage p = new Personnage(brut.tete(), brut.corps(), brut.jambes(),
                 Personnage.capitaliser(brut.prenom()), Personnage.capitaliser(brut.nom()));
         PersonnageData data = PersonnageData.get(sp.server);
         String erreur = p.verifier();
-        if (erreur == null && Config.NOMS_UNIQUES.get() && data.nomPris(p.prenom(), p.nom(), sp.getUUID())) {
+        if (erreur == null && Config.NOMS_UNIQUES.get() && data.nomPris(p.prenom(), p.nom())) {
             erreur = "Un habitant du royaume porte déjà le nom « " + p.nomComplet() + " ».";
         }
+        if (erreur == null && supplementaire && data.nombre(sp.getUUID()) >= maxPersonnages(sp)) {
+            erreur = "Tu as déjà ton nombre maximum de personnages (" + maxPersonnages(sp) + ").";
+        }
         if (erreur != null) {
-            if (depuisEcran) envoyer(sp, new Network.OuvrirCreation(erreur));
+            if (depuisEcran) envoyer(sp, new Network.OuvrirCreation(erreur, supplementaire));
             return erreur;
         }
 
-        data.set(sp.getUUID(), p);
-        EN_CREATION.remove(sp.getUUID());
-        ecrireTagPersistant(sp, p);
+        data.ajouter(sp.getUUID(), p);
+        BLOQUES.remove(sp.getUUID());
+        appliquer(sp, p);
 
+        CitizenPersonnage.LOGGER.info("Personnage créé : {} → {} ({}) [{} personnage(s)]",
+                sp.getGameProfile().getName(), p.nomComplet(), p.descriptionSkin(), data.nombre(sp.getUUID()));
+
+        if (supplementaire) {
+            sp.sendSystemMessage(Component.literal("Nouveau personnage créé : tu joues maintenant " + p.nomComplet() + ".")
+                    .withStyle(ChatFormatting.GOLD));
+        } else {
+            envoyerAuRecensement(sp);
+            sp.sendSystemMessage(Component.literal("Bienvenue dans le royaume, " + p.nomComplet() + " !").withStyle(ChatFormatting.GOLD));
+            sp.sendSystemMessage(Component.literal(Config.MESSAGE_RECENSEMENT.get()).withStyle(ChatFormatting.YELLOW));
+        }
+        return null;
+    }
+
+    /** Le personnage devient celui que tout le monde voit (skin + nom). */
+    private static void appliquer(ServerPlayer sp, Personnage p) {
+        ecrireTagPersistant(sp, p, PersonnageData.get(sp.server).nombre(sp.getUUID()));
         Network.Synchro maj = new Network.Synchro(Map.of(sp.getUUID(), p), false);
         for (ServerPlayer autre : sp.server.getPlayerList().getPlayers()) envoyer(autre, maj);
         sp.refreshDisplayName();
         sp.refreshTabListName();
+    }
 
-        CitizenPersonnage.LOGGER.info("Personnage créé : {} → {} ({})",
-                sp.getGameProfile().getName(), p.nomComplet(), p.descriptionSkin());
+    public static void annulerCreation(ServerPlayer sp) {
+        if (mode(sp) != Mode.CREATION_SUPPLEMENTAIRE) return;
+        BLOQUES.remove(sp.getUUID());
+        Personnage p = PersonnageData.get(sp.server).get(sp.getUUID());
+        if (p != null) sp.sendSystemMessage(Component.literal("Création annulée : tu restes " + p.nomComplet() + ".").withStyle(ChatFormatting.GRAY));
+    }
 
-        envoyerAuRecensement(sp);
-        sp.sendSystemMessage(Component.literal("Bienvenue dans le royaume, " + p.nomComplet() + " !").withStyle(ChatFormatting.GOLD));
-        sp.sendSystemMessage(Component.literal(Config.MESSAGE_RECENSEMENT.get()).withStyle(ChatFormatting.YELLOW));
-        return null;
+    // ------------------------------------------------------ plusieurs personnages
+
+    /** Actions de l'écran de choix (et des commandes). Retourne null si OK, sinon l'erreur. */
+    @Nullable
+    public static String actionChoix(ServerPlayer sp, int action, int index, boolean depuisEcran) {
+        PersonnageData data = PersonnageData.get(sp.server);
+        Mode mode = mode(sp);
+        boolean obligatoire = mode == Mode.CHOIX;
+        if (mode == Mode.CREATION_OBLIGATOIRE) return "Crée d'abord ton personnage.";
+        String erreur = null;
+        switch (action) {
+            case Network.ActionChoix.JOUER -> {
+                if (!data.changerActif(sp.getUUID(), index)) {
+                    erreur = "Personnage introuvable.";
+                } else {
+                    BLOQUES.remove(sp.getUUID());
+                    Personnage p = data.get(sp.getUUID());
+                    appliquer(sp, p);
+                    sp.sendSystemMessage(Component.literal("Tu joues maintenant " + p.nomComplet() + ".").withStyle(ChatFormatting.GOLD));
+                    return null;
+                }
+            }
+            case Network.ActionChoix.NOUVEAU -> {
+                int max = maxPersonnages(sp);
+                if (data.nombre(sp.getUUID()) >= max) {
+                    erreur = max <= 1 ? "Seuls le staff et les joueurs autorisés peuvent avoir plusieurs personnages."
+                            : "Tu as déjà ton nombre maximum de personnages (" + max + ").";
+                } else {
+                    demarrerCreation(sp, "", true);
+                    return null;
+                }
+            }
+            case Network.ActionChoix.SUPPRIMER -> {
+                PersonnageData.Fiche f = data.fiche(sp.getUUID());
+                Personnage cible = f != null && index >= 0 && index < f.liste().size() ? f.liste().get(index) : null;
+                boolean etaitActif = f != null && f.actif() == index;
+                if (cible == null || !data.supprimer(sp.getUUID(), index)) {
+                    erreur = "Impossible de supprimer ce personnage (il doit t'en rester au moins un).";
+                } else {
+                    CitizenPersonnage.LOGGER.info("Personnage supprimé : {} → {}", sp.getGameProfile().getName(), cible.nomComplet());
+                    if (etaitActif) appliquer(sp, data.get(sp.getUUID()));
+                    if (depuisEcran) ouvrirChoix(sp, obligatoire, cible.nomComplet() + " a été supprimé.");
+                    else sp.sendSystemMessage(Component.literal(cible.nomComplet() + " a été supprimé.").withStyle(ChatFormatting.GRAY));
+                    return null;
+                }
+            }
+            case Network.ActionChoix.FERMER -> {
+                if (!obligatoire) return null;
+                erreur = "Choisis d'abord le personnage avec lequel tu entres dans le royaume.";
+            }
+            default -> erreur = "Action inconnue.";
+        }
+        if (depuisEcran && aLeMod(sp)) ouvrirChoix(sp, obligatoire, erreur);
+        return erreur;
     }
 
     private static void envoyerAuRecensement(ServerPlayer sp) {
@@ -150,8 +275,10 @@ public final class ServerEvents {
     }
 
     /** Données lisibles par les autres mods Citizen (ex. recensement de Citizen Economy) sans dépendance. */
-    private static void ecrireTagPersistant(ServerPlayer sp, Personnage p) {
-        sp.getPersistentData().put(TAG_PERSISTANT, p.toTag());
+    private static void ecrireTagPersistant(ServerPlayer sp, Personnage p, int nombre) {
+        CompoundTag t = p.toTag();
+        t.putInt("nombre", nombre);
+        sp.getPersistentData().put(TAG_PERSISTANT, t);
     }
 
     // ------------------------------------------------- blocage avant la création
@@ -159,14 +286,14 @@ public final class ServerEvents {
     @SubscribeEvent
     public static void tick(PlayerTickEvent.Post event) {
         if (!(event.getEntity() instanceof ServerPlayer sp)) return;
-        Ancre a = EN_CREATION.get(sp.getUUID());
+        Ancre a = BLOQUES.get(sp.getUUID());
         if (a == null) return;
         sp.fallDistance = 0;
         if (sp.position().distanceToSqr(a.pos()) > 0.25) {
             sp.connection.teleport(a.pos().x, a.pos().y, a.pos().z, a.yaw(), a.pitch());
         }
         // Rappel régulier pour les joueurs sans le mod.
-        if (sp.tickCount % 400 == 0 && !aLeMod(sp)) {
+        if (sp.tickCount % 400 == 0 && !aLeMod(sp) && a.mode() != Mode.CHOIX) {
             sp.sendSystemMessage(Component.literal("Crée ton personnage : /personnage creer <tête> <corps> <jambes> <Prénom> <Nom>")
                     .withStyle(ChatFormatting.YELLOW));
         }
@@ -257,7 +384,20 @@ public final class ServerEvents {
                                 .executes(c -> cmdCreer(c,
                                         RANDOM.nextInt(SkinCatalog.COUNT),
                                         RANDOM.nextInt(SkinCatalog.COUNT),
-                                        RANDOM.nextInt(SkinCatalog.COUNT))))));
+                                        RANDOM.nextInt(SkinCatalog.COUNT)))))
+                // Plusieurs personnages (staff et joueurs autorisés)
+                .then(Commands.literal("liste").executes(ServerEvents::cmdListe))
+                .then(Commands.literal("nouveau").executes(c -> cmdAction(c, Network.ActionChoix.NOUVEAU, 0)))
+                .then(Commands.literal("changer")
+                        .then(Commands.argument("numero", IntegerArgumentType.integer(1, 20))
+                                .executes(c -> cmdAction(c, Network.ActionChoix.JOUER, IntegerArgumentType.getInteger(c, "numero") - 1))))
+                .then(Commands.literal("supprimer")
+                        .then(Commands.argument("numero", IntegerArgumentType.integer(1, 20))
+                                .executes(c -> cmdAction(c, Network.ActionChoix.SUPPRIMER, IntegerArgumentType.getInteger(c, "numero") - 1))))
+                .then(Commands.literal("annuler").executes(c -> {
+                    annulerCreation(c.getSource().getPlayerOrException());
+                    return 1;
+                })));
 
         d.register(Commands.literal("cperso")
                 .requires(s -> s.hasPermission(2))
@@ -267,6 +407,24 @@ public final class ServerEvents {
                 .then(Commands.literal("info")
                         .then(Commands.argument("joueur", EntityArgument.player())
                                 .executes(c -> cmdInfo(c, EntityArgument.getPlayer(c, "joueur")))))
+                .then(Commands.literal("autoriser")
+                        .then(Commands.argument("joueur", EntityArgument.player())
+                                .executes(c -> cmdAutoriser(c, EntityArgument.getPlayer(c, "joueur"), Config.MAX_AUTORISE.get()))
+                                .then(Commands.argument("max", IntegerArgumentType.integer(2, 20))
+                                        .executes(c -> cmdAutoriser(c, EntityArgument.getPlayer(c, "joueur"),
+                                                IntegerArgumentType.getInteger(c, "max"))))))
+                .then(Commands.literal("interdire")
+                        .then(Commands.argument("joueur", EntityArgument.player())
+                                .executes(c -> {
+                                    ServerPlayer cible = EntityArgument.getPlayer(c, "joueur");
+                                    boolean ok = PersonnageData.get(cible.server).interdire(cible.getUUID());
+                                    String n = cible.getGameProfile().getName();
+                                    c.getSource().sendSuccess(() -> Component.literal(ok
+                                            ? n + " ne peut plus créer de nouveaux personnages (ceux qu'il a déjà sont gardés)."
+                                            : n + " n'était pas autorisé."), true);
+                                    return ok ? 1 : 0;
+                                })))
+                .then(Commands.literal("autorises").executes(ServerEvents::cmdAutorises))
                 .then(Commands.literal("recensement")
                         .then(Commands.literal("definir").executes(ServerEvents::cmdDefinirRecensement))
                         .then(Commands.literal("retirer").executes(c -> {
@@ -275,8 +433,10 @@ public final class ServerEvents {
                             return 1;
                         })))
                 .then(Commands.literal("stats").executes(c -> {
-                    int n = PersonnageData.get(c.getSource().getServer()).tous().size();
-                    c.getSource().sendSuccess(() -> Component.literal(n + " personnage(s) créé(s), " + EN_CREATION.size()
+                    PersonnageData data = PersonnageData.get(c.getSource().getServer());
+                    int n = data.total();
+                    c.getSource().sendSuccess(() -> Component.literal(n + " personnage(s) pour " + data.tous().size() + " joueur(s), "
+                            + data.autorises().size() + " joueur(s) autorisé(s) à en avoir plusieurs, " + BLOQUES.size()
                             + " joueur(s) en création, " + SkinCatalog.COUNT + " skins disponibles."), false);
                     return n;
                 })));
@@ -284,14 +444,57 @@ public final class ServerEvents {
 
     private static int cmdPersonnage(CommandContext<CommandSourceStack> c) throws CommandSyntaxException {
         ServerPlayer sp = c.getSource().getPlayerOrException();
-        if (enCreation(sp)) {
-            demarrerCreation(sp, "");
+        Mode mode = mode(sp);
+        if (mode == Mode.CREATION_OBLIGATOIRE || mode == Mode.CREATION_SUPPLEMENTAIRE) {
+            demarrerCreation(sp, "", mode == Mode.CREATION_SUPPLEMENTAIRE);
             return 1;
         }
-        Personnage p = PersonnageData.get(sp.server).get(sp.getUUID());
+        PersonnageData data = PersonnageData.get(sp.server);
+        if (mode == Mode.CHOIX || (aLeMod(sp) && (data.nombre(sp.getUUID()) > 1 || maxPersonnages(sp) > 1))) {
+            ouvrirChoix(sp, mode == Mode.CHOIX, "");
+            return 1;
+        }
+        Personnage p = data.get(sp.getUUID());
         if (p != null) {
             sp.sendSystemMessage(Component.literal("Ton personnage : " + p.nomComplet() + " (" + p.descriptionSkin() + ")")
                     .withStyle(ChatFormatting.GOLD));
+        }
+        return 1;
+    }
+
+    private static int cmdListe(CommandContext<CommandSourceStack> c) throws CommandSyntaxException {
+        ServerPlayer sp = c.getSource().getPlayerOrException();
+        PersonnageData.Fiche f = PersonnageData.get(sp.server).fiche(sp.getUUID());
+        if (f == null) {
+            c.getSource().sendFailure(Component.literal("Tu n'as pas encore de personnage."));
+            return 0;
+        }
+        sp.sendSystemMessage(Component.literal("⚜ Tes personnages (" + f.liste().size() + " / " + maxPersonnages(sp) + ") ⚜")
+                .withStyle(ChatFormatting.GOLD));
+        for (int i = 0; i < f.liste().size(); i++) {
+            Personnage p = f.liste().get(i);
+            MutableComponent ligne = Component.literal((i + 1) + ". " + p.nomComplet() + " — " + p.descriptionSkin() + " ")
+                    .withStyle(i == f.actif() ? ChatFormatting.YELLOW : ChatFormatting.WHITE);
+            if (i == f.actif()) {
+                ligne.append(Component.literal("(joué)").withStyle(ChatFormatting.GREEN));
+            } else {
+                ligne.append(Component.literal("[jouer]").withStyle(Style.EMPTY.withColor(ChatFormatting.AQUA)
+                        .withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/personnage changer " + (i + 1)))));
+            }
+            sp.sendSystemMessage(ligne);
+        }
+        if (f.liste().size() < maxPersonnages(sp)) {
+            sp.sendSystemMessage(Component.literal("[créer un nouveau personnage]").withStyle(Style.EMPTY.withColor(ChatFormatting.GOLD)
+                    .withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/personnage nouveau"))));
+        }
+        return f.liste().size();
+    }
+
+    private static int cmdAction(CommandContext<CommandSourceStack> c, int action, int index) throws CommandSyntaxException {
+        String erreur = actionChoix(c.getSource().getPlayerOrException(), action, index, false);
+        if (erreur != null) {
+            c.getSource().sendFailure(Component.literal(erreur));
+            return 0;
         }
         return 1;
     }
@@ -323,24 +526,61 @@ public final class ServerEvents {
             for (ServerPlayer autre : sp.server.getPlayerList().getPlayers()) envoyer(autre, retrait);
             sp.refreshDisplayName();
             sp.refreshTabListName();
-            demarrerCreation(sp, "");
+            BLOQUES.remove(sp.getUUID());
+            demarrerCreation(sp, "", false);
         }
-        c.getSource().sendSuccess(() -> Component.literal(joueurs.size() + " joueur(s) renvoyé(s) à la création de personnage."), true);
+        c.getSource().sendSuccess(() -> Component.literal(joueurs.size() + " joueur(s) renvoyé(s) à la création de personnage (tous leurs personnages sont effacés)."), true);
         return joueurs.size();
     }
 
     private static int cmdInfo(CommandContext<CommandSourceStack> c, ServerPlayer cible) {
-        Personnage p = PersonnageData.get(c.getSource().getServer()).get(cible.getUUID());
+        PersonnageData data = PersonnageData.get(c.getSource().getServer());
+        PersonnageData.Fiche f = data.fiche(cible.getUUID());
         String pseudo = cible.getGameProfile().getName();
-        if (p == null) {
+        if (f == null) {
             c.getSource().sendSuccess(() -> Component.literal(pseudo + " n'a pas encore de personnage."), false);
             return 0;
         }
-        MutableComponent msg = Component.literal(pseudo + " → " + p.nomComplet() + " | " + p.descriptionSkin() + " ")
+        int max = maxPersonnages(cible);
+        c.getSource().sendSuccess(() -> Component.literal(pseudo + " : " + f.liste().size() + " personnage(s), maximum " + max + " ")
                 .append(Component.literal("[reset]").withStyle(Style.EMPTY.withColor(ChatFormatting.RED)
-                        .withClickEvent(new ClickEvent(ClickEvent.Action.SUGGEST_COMMAND, "/cperso reset " + pseudo))));
-        c.getSource().sendSuccess(() -> msg, false);
+                        .withClickEvent(new ClickEvent(ClickEvent.Action.SUGGEST_COMMAND, "/cperso reset " + pseudo)))), false);
+        for (int i = 0; i < f.liste().size(); i++) {
+            Personnage p = f.liste().get(i);
+            String ligne = "  " + (i + 1) + ". " + p.nomComplet() + " — " + p.descriptionSkin() + (i == f.actif() ? " (joué)" : "");
+            c.getSource().sendSuccess(() -> Component.literal(ligne), false);
+        }
+        return f.liste().size();
+    }
+
+    private static int cmdAutoriser(CommandContext<CommandSourceStack> c, ServerPlayer cible, int max) {
+        PersonnageData.get(cible.server).autoriser(cible.getUUID(), max);
+        String n = cible.getGameProfile().getName();
+        c.getSource().sendSuccess(() -> Component.literal(n + " peut maintenant avoir jusqu'à " + max + " personnages."), true);
+        cible.sendSystemMessage(Component.literal("Tu peux maintenant avoir jusqu'à " + max + " personnages : /personnage")
+                .withStyle(ChatFormatting.GOLD));
         return 1;
+    }
+
+    private static int cmdAutorises(CommandContext<CommandSourceStack> c) {
+        MinecraftServer server = c.getSource().getServer();
+        Map<UUID, Integer> aut = PersonnageData.get(server).autorises();
+        if (aut.isEmpty()) {
+            c.getSource().sendSuccess(() -> Component.literal("Aucun joueur autorisé (le staff OP a droit à "
+                    + Config.MAX_STAFF.get() + " personnages)."), false);
+            return 0;
+        }
+        c.getSource().sendSuccess(() -> Component.literal("Joueurs autorisés à avoir plusieurs personnages :"), false);
+        aut.forEach((uuid, max) -> {
+            ServerPlayer en_ligne = server.getPlayerList().getPlayer(uuid);
+            String nom = en_ligne != null ? en_ligne.getGameProfile().getName() : uuid.toString();
+            if (en_ligne == null && server.getProfileCache() != null) {
+                nom = server.getProfileCache().get(uuid).map(GameProfile::getName).orElse(nom);
+            }
+            String ligne = "  " + nom + " : " + max + " personnages";
+            c.getSource().sendSuccess(() -> Component.literal(ligne), false);
+        });
+        return aut.size();
     }
 
     private static int cmdDefinirRecensement(CommandContext<CommandSourceStack> c) throws CommandSyntaxException {

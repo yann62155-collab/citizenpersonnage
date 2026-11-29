@@ -2,7 +2,10 @@ package fr.citizen.personnage.client;
 
 import fr.citizen.personnage.CitizenPersonnage;
 import fr.citizen.personnage.data.Personnage;
+import fr.citizen.personnage.network.Network;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.ReceivingLevelScreen;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.resources.PlayerSkin;
 import net.minecraft.world.entity.player.Player;
 import net.neoforged.api.distmarker.Dist;
@@ -14,36 +17,66 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
 import javax.annotation.Nullable;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 /** Réception des paquets et événements côté client. */
 @EventBusSubscriber(modid = CitizenPersonnage.MODID, value = Dist.CLIENT)
 public final class ClientHooks {
     private ClientHooks() {}
 
-    /** Vrai tant que le serveur attend notre personnage. */
-    private static boolean creationEnAttente;
-    private static String derniereErreur = "";
+    /** Écran demandé par le serveur, ouvert dès que le monde est chargé. */
+    @Nullable private static Supplier<Screen> ecranEnAttente;
+    /** Vrai : le serveur nous bloque tant que l'écran n'est pas validé (il est rouvert s'il se ferme). */
+    private static boolean obligatoire;
 
     // ---------------------------------------------------------------- paquets
 
-    public static void ouvrirCreation(String erreur) {
-        creationEnAttente = true;
-        derniereErreur = erreur == null ? "" : erreur;
+    public static void ouvrirCreation(String erreur, boolean annulable) {
+        String e = erreur == null ? "" : erreur;
         Minecraft mc = Minecraft.getInstance();
         if (mc.screen instanceof PersonnageScreen ecran) {
-            ecran.afficherErreur(derniereErreur);
+            ecran.afficherErreur(e);
+            return;
         }
-        // Sinon l'écran s'ouvre au prochain tick, une fois le monde chargé.
+        demander(() -> new PersonnageScreen(e, annulable), !annulable);
+    }
+
+    public static void ouvrirChoix(Network.OuvrirChoix p) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.screen instanceof ChoixScreen ecran) {
+            ecran.mettreAJour(p);
+            return;
+        }
+        demander(() -> new ChoixScreen(p), p.obligatoire());
+    }
+
+    private static void demander(Supplier<Screen> ecran, boolean estObligatoire) {
+        ecranEnAttente = ecran;
+        obligatoire = estObligatoire;
+        Minecraft mc = Minecraft.getInstance();
+        // Monde déjà chargé : on ouvre tout de suite (sinon au prochain tick, après l'écran de chargement).
+        if (mc.player != null && mc.level != null && !(mc.screen instanceof ReceivingLevelScreen)) {
+            mc.setScreen(ecran.get());
+            if (!obligatoire) ecranEnAttente = null;
+        }
+    }
+
+    /** Le joueur a quitté volontairement un écran non obligatoire. */
+    static void ecranFerme() {
+        if (!obligatoire) ecranEnAttente = null;
+        ClientCache.apercu = null;
     }
 
     public static void synchro(Map<UUID, Personnage> personnages, boolean complet) {
         if (complet) ClientCache.PERSONNAGES.clear();
         ClientCache.PERSONNAGES.putAll(personnages);
         Minecraft mc = Minecraft.getInstance();
-        if (mc.player != null && personnages.containsKey(mc.player.getUUID())) {
-            creationEnAttente = false;
+        // Notre personnage vient d'être créé ou choisi : on ferme l'écran.
+        if (!complet && mc.player != null && personnages.containsKey(mc.player.getUUID())) {
+            ecranEnAttente = null;
+            obligatoire = false;
             ClientCache.apercu = null;
-            if (mc.screen instanceof PersonnageScreen) mc.setScreen(null);
+            if (mc.screen instanceof PersonnageScreen || mc.screen instanceof ChoixScreen) mc.setScreen(null);
         }
         rafraichirNoms();
     }
@@ -79,19 +112,19 @@ public final class ClientHooks {
 
     @SubscribeEvent
     public static void tick(ClientTickEvent.Post event) {
-        if (!creationEnAttente) return;
+        if (ecranEnAttente == null) return;
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || mc.level == null) return;
         if (mc.screen == null) {
-            mc.setScreen(new PersonnageScreen(derniereErreur));
-            derniereErreur = "";
+            mc.setScreen(ecranEnAttente.get());
+            if (!obligatoire) ecranEnAttente = null;
         }
     }
 
     @SubscribeEvent
     public static void deconnexion(ClientPlayerNetworkEvent.LoggingOut event) {
-        creationEnAttente = false;
-        derniereErreur = "";
+        ecranEnAttente = null;
+        obligatoire = false;
         ClientCache.PERSONNAGES.clear();
         ClientCache.apercu = null;
         SkinComposer.vider();

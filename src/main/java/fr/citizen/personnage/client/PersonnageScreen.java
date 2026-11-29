@@ -43,9 +43,13 @@ public class PersonnageScreen extends Screen {
 
     private int px, py, pw, ph; // panneau
 
-    public PersonnageScreen(String erreur) {
+    /** Vrai pour un personnage supplémentaire (staff / joueur autorisé) : l'écran peut être fermé. */
+    private final boolean annulable;
+
+    public PersonnageScreen(String erreur, boolean annulable) {
         super(Component.literal("Création de personnage"));
         this.erreur = erreur == null ? "" : erreur;
+        this.annulable = annulable;
         for (int i = 0; i < 3; i++) choix[i] = random.nextInt(SkinCatalog.COUNT);
     }
 
@@ -111,6 +115,10 @@ public class PersonnageScreen extends Screen {
             b.setMessage(texteMonSkin());
             majAffichage();
         }).bounds(px + 10, py + ph - 30, 130, 20).build());
+        if (annulable) {
+            addRenderableWidget(Button.builder(Component.literal("✕"), b -> onClose())
+                    .bounds(px + pw - 20, py + 3, 16, 16).build());
+        }
         addRenderableWidget(Button.builder(Component.literal("⚜ Valider mon personnage"), b -> valider())
                 .bounds(cx + 116, by, 150, 20).build());
 
@@ -202,7 +210,7 @@ public class PersonnageScreen extends Screen {
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         super.render(g, mouseX, mouseY, partialTick);
 
-        g.drawCenteredString(font, "⚜ Création de ton personnage ⚜", px + pw / 2, py + 7, OR);
+        g.drawCenteredString(font, annulable ? "⚜ Nouveau personnage ⚜" : "⚜ Création de ton personnage ⚜", px + pw / 2, py + 7, OR);
 
         int cx = px + 150;
         int y = py + 34;
@@ -211,7 +219,9 @@ public class PersonnageScreen extends Screen {
                     cx, y + i * 34, monSkin ? 0xFF8A7A5A : PARCHEMIN, false);
         }
         g.drawString(font, "Ton prénom et ton nom dans le royaume", cx, y + 3 * 34 + 3, PARCHEMIN, false);
-        g.drawString(font, "Ensuite : rends-toi au bureau du recensement.", cx, py + ph - 44, 0xFFB0A080, false);
+        if (!annulable) {
+            g.drawString(font, "Ensuite : rends-toi au bureau du recensement.", cx, py + ph - 44, 0xFFB0A080, false);
+        }
 
         if (!erreur.isEmpty()) {
             g.drawString(font, erreur, cx, py + ph - 56, erreur.startsWith("Validation") ? OR : TEXTE_ERREUR, false);
@@ -226,7 +236,15 @@ public class PersonnageScreen extends Screen {
 
     @Override
     public boolean shouldCloseOnEsc() {
-        return false;
+        return annulable;
+    }
+
+    @Override
+    public void onClose() {
+        if (!annulable) return;
+        PacketDistributor.sendToServer(Network.AnnulerCreation.INSTANCE);
+        ClientHooks.ecranFerme();
+        super.onClose();
     }
 
     @Override

@@ -9,6 +9,8 @@ public final class Config {
     public static final ModConfigSpec.BooleanValue NOM_DANS_TAB;
     public static final ModConfigSpec.BooleanValue NOMS_UNIQUES;
     public static final ModConfigSpec.ConfigValue<String> MESSAGE_RECENSEMENT;
+    public static final ModConfigSpec.IntValue MAX_STAFF;
+    public static final ModConfigSpec.IntValue MAX_AUTORISE;
 
     static {
         ModConfigSpec.Builder b = new ModConfigSpec.Builder();
@@ -23,6 +25,13 @@ public final class Config {
         NOMS_UNIQUES = b
                 .comment("Refuse deux personnages avec exactement le même prénom et nom.")
                 .define("nomsUniques", true);
+        MAX_STAFF = b
+                .comment("Nombre maximum de personnages pour le staff (OP niveau 2 ou plus).",
+                        "1 = le staff n'a qu'un personnage comme tout le monde.")
+                .defineInRange("maxPersonnagesStaff", 5, 1, 20);
+        MAX_AUTORISE = b
+                .comment("Nombre maximum de personnages par défaut pour un joueur autorisé avec /cperso autoriser <joueur>.")
+                .defineInRange("maxPersonnagesAutorises", 3, 2, 20);
         MESSAGE_RECENSEMENT = b
                 .comment("Message affiché une fois le personnage créé.")
                 .define("messageRecensement",

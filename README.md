@@ -26,10 +26,19 @@ Joueurs :
 - `/personnage aleatoire <Prénom> <Nom>` — skin tiré au hasard.
 - `/personnage monskin <Prénom> <Nom>` — garder son propre skin.
 
+Plusieurs personnages (staff OP et joueurs autorisés) :
+- `/personnage` — ouvre l'écran « Tes personnages » (jouer, nouveau, supprimer).
+- `/personnage liste` · `/personnage changer <n>` · `/personnage nouveau` · `/personnage supprimer <n>` · `/personnage annuler`
+- À la connexion, un joueur qui a plusieurs personnages choisit avec lequel il entre dans le royaume.
+- Le personnage joué est celui que tout le monde voit (skin + nom). Inventaire, position et argent
+  restent ceux du compte Minecraft.
+
 Admins (OP niveau 2) :
+- `/cperso autoriser <joueur> [max]` — autorise un joueur à avoir plusieurs personnages (3 par défaut).
+- `/cperso interdire <joueur>` · `/cperso autorises`
 - `/cperso recensement definir` — le bureau du recensement = ta position actuelle.
 - `/cperso recensement retirer`
-- `/cperso reset <joueurs>` — supprime le personnage et renvoie le joueur à la création.
+- `/cperso reset <joueurs>` — supprime tous ses personnages et renvoie le joueur à la création.
 - `/cperso info <joueur>` — prénom, nom et numéros de skin.
 - `/cperso stats`
 
@@ -39,12 +48,15 @@ Admins (OP niveau 2) :
   Un surnom donné avec Citizen Noms reste prioritaire.
 - `nomDansTab` (false) — laissé à Citizen Tab par défaut.
 - `nomsUniques` (true)
+- `maxPersonnagesStaff` (5) — personnages max pour le staff OP (1 = pas de multi-personnages pour le staff).
+- `maxPersonnagesAutorises` (3) — valeur par défaut de `/cperso autoriser`.
 - `messageRecensement`
 
 ## Pour les autres mods Citizen
 - `fr.citizen.personnage.api.PersonnageAPI.nom(server, uuid)` → `{prénom, nom}`.
 - Sans dépendance : données persistantes du joueur, clé `CitizenPersonnage`
-  (`prenom`, `nom`, `tete`, `corps`, `jambes` ; -1 = son propre skin).
+  (personnage joué : `prenom`, `nom`, `tete`, `corps`, `jambes`, `nombre` ; -1 = son propre skin).
+- `PersonnageAPI.tous(server, uuid)` → tous les personnages du joueur.
 - Sauvegarde : `world/data/citizenpersonnage.dat`.
 
 ## Skins
