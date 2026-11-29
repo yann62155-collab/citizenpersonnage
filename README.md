@@ -17,6 +17,11 @@ Mod NeoForge **21.1.215** (Minecraft 1.21.1, Java 21) pour le serveur RP Citizen
    téléporté au **bureau du recensement** (si un admin l'a défini) et reçoit le message
    l'invitant à se faire recenser.
 
+**Joueurs console (Bedrock, avec Citizen Bedrock sur le serveur)** : la création se fait dans un menu
+natif Bedrock (prénom, nom, apparence : mon propre skin / au hasard / numéros), et `/personnage` ouvre
+la liste de leurs personnages s'ils ont le droit d'en avoir plusieurs. Les joueurs PC voient le skin choisi ;
+sur console, Geyser affiche le skin d'origine de chacun.
+
 Tout le monde voit le skin assemblé des autres joueurs (y compris la tête dans la liste Tab).
 
 ## Commandes

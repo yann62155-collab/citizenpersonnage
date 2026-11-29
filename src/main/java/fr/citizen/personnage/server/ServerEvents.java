@@ -112,7 +112,7 @@ public final class ServerEvents {
             bloquer(sp, Mode.CHOIX);
             ouvrirChoix(sp, true, "");
         } else if (data.nombre(sp.getUUID()) > 1) {
-            sp.sendSystemMessage(Component.literal("Tu joues " + p.nomComplet() + ". Pour changer : /personnage liste puis /personnage changer <numéro>")
+            sp.sendSystemMessage(Component.literal("Tu joues " + p.nomComplet() + ". Pour changer de personnage : /personnage")
                     .withStyle(ChatFormatting.GOLD));
         }
     }
@@ -120,6 +120,7 @@ public final class ServerEvents {
     @SubscribeEvent
     public static void deconnexion(PlayerEvent.PlayerLoggedOutEvent event) {
         BLOQUES.remove(event.getEntity().getUUID());
+        BedrockCompat.oublier(event.getEntity().getUUID());
     }
 
     /** supplementaire = personnage en plus (staff / joueur autorisé) : la création peut être annulée. */
@@ -127,6 +128,9 @@ public final class ServerEvents {
         bloquer(sp, supplementaire ? Mode.CREATION_SUPPLEMENTAIRE : Mode.CREATION_OBLIGATOIRE);
         if (aLeMod(sp)) {
             envoyer(sp, new Network.OuvrirCreation(erreur, supplementaire));
+        } else if (BedrockCompat.estConsole(sp)) {
+            // Joueur console : menu Bedrock (envoyé par le tick, après le chargement du monde).
+            BedrockCompat.planifier(sp, supplementaire ? 0 : 60);
         } else {
             // Joueur sans le mod (console / Bedrock) : création par commande.
             if (!erreur.isEmpty()) sp.sendSystemMessage(Component.literal(erreur).withStyle(ChatFormatting.RED));
@@ -203,6 +207,7 @@ public final class ServerEvents {
     public static void annulerCreation(ServerPlayer sp) {
         if (mode(sp) != Mode.CREATION_SUPPLEMENTAIRE) return;
         BLOQUES.remove(sp.getUUID());
+        BedrockCompat.oublier(sp.getUUID());
         Personnage p = PersonnageData.get(sp.server).get(sp.getUUID());
         if (p != null) sp.sendSystemMessage(Component.literal("Création annulée : tu restes " + p.nomComplet() + ".").withStyle(ChatFormatting.GRAY));
     }
@@ -293,6 +298,10 @@ public final class ServerEvents {
             sp.connection.teleport(a.pos().x, a.pos().y, a.pos().z, a.yaw(), a.pitch());
         }
         // Rappel régulier pour les joueurs sans le mod.
+        if (a.mode() != Mode.CHOIX && !aLeMod(sp) && BedrockCompat.estConsole(sp)) {
+            BedrockCompat.tick(sp, a.mode() == Mode.CREATION_SUPPLEMENTAIRE);
+            return;
+        }
         if (sp.tickCount % 400 == 0 && !aLeMod(sp) && a.mode() != Mode.CHOIX) {
             sp.sendSystemMessage(Component.literal("Crée ton personnage : /personnage creer <tête> <corps> <jambes> <Prénom> <Nom>")
                     .withStyle(ChatFormatting.YELLOW));
@@ -446,10 +455,18 @@ public final class ServerEvents {
         ServerPlayer sp = c.getSource().getPlayerOrException();
         Mode mode = mode(sp);
         if (mode == Mode.CREATION_OBLIGATOIRE || mode == Mode.CREATION_SUPPLEMENTAIRE) {
-            demarrerCreation(sp, "", mode == Mode.CREATION_SUPPLEMENTAIRE);
+            if (!aLeMod(sp) && BedrockCompat.estConsole(sp)) {
+                BedrockCompat.planifier(sp, 0);
+            } else {
+                demarrerCreation(sp, "", mode == Mode.CREATION_SUPPLEMENTAIRE);
+            }
             return 1;
         }
         PersonnageData data = PersonnageData.get(sp.server);
+        if (!aLeMod(sp) && BedrockCompat.estConsole(sp) && (data.nombre(sp.getUUID()) > 1 || maxPersonnages(sp) > 1)) {
+            BedrockCompat.envoyerChoix(sp, "");
+            return 1;
+        }
         if (mode == Mode.CHOIX || (aLeMod(sp) && (data.nombre(sp.getUUID()) > 1 || maxPersonnages(sp) > 1))) {
             ouvrirChoix(sp, mode == Mode.CHOIX, "");
             return 1;
