@@ -27,10 +27,28 @@ public class PersonnageData extends SavedData {
     /** Personnages d'un joueur + index de celui qu'il joue actuellement. */
     public static final class Fiche {
         final List<Personnage> liste = new ArrayList<>();
+        /** Identifiant propre à chaque personnage : ses données des autres mods y sont rangées quand il n'est pas joué. */
+        final List<UUID> ids = new ArrayList<>();
+        /** Données rangées par Citizen Personnage lui-même pour chaque personnage (ex. tenue du tailleur). */
+        final List<CompoundTag> donnees = new ArrayList<>();
         int actif;
 
         public List<Personnage> liste() {
             return Collections.unmodifiableList(liste);
+        }
+
+        public UUID id(int index) {
+            return ids.get(index);
+        }
+
+        public CompoundTag donnees(int index) {
+            return donnees.get(index);
+        }
+
+        /** Complète les identifiants manquants (personnages créés avant la version 1.3.0). */
+        void completer() {
+            while (ids.size() < liste.size()) ids.add(UUID.randomUUID());
+            while (donnees.size() < liste.size()) donnees.add(new CompoundTag());
         }
 
         public int actif() {
@@ -86,7 +104,12 @@ public class PersonnageData extends SavedData {
             CompoundTag f = fiches.getCompound(key);
             Fiche fiche = new Fiche();
             ListTag liste = f.getList("liste", Tag.TAG_COMPOUND);
-            for (int i = 0; i < liste.size(); i++) fiche.liste.add(Personnage.fromTag(liste.getCompound(i)));
+            for (int i = 0; i < liste.size(); i++) {
+                CompoundTag pt = liste.getCompound(i);
+                fiche.liste.add(Personnage.fromTag(pt));
+                fiche.ids.add(pt.hasUUID("id") ? pt.getUUID("id") : UUID.randomUUID());
+                fiche.donnees.add(pt.getCompound("donnees"));
+            }
             fiche.actif = f.getInt("actif");
             if (!fiche.liste.isEmpty()) d.fiches.put(uuid, fiche);
         }
@@ -97,6 +120,7 @@ public class PersonnageData extends SavedData {
             if (uuid == null || d.fiches.containsKey(uuid)) continue;
             Fiche fiche = new Fiche();
             fiche.liste.add(Personnage.fromTag(anciens.getCompound(key)));
+            fiche.completer();
             d.fiches.put(uuid, fiche);
         }
         CompoundTag aut = tag.getCompound("autorises");
@@ -126,7 +150,13 @@ public class PersonnageData extends SavedData {
         fiches.forEach((uuid, f) -> {
             CompoundTag t = new CompoundTag();
             ListTag liste = new ListTag();
-            for (Personnage p : f.liste) liste.add(p.toTag());
+            f.completer();
+            for (int i = 0; i < f.liste.size(); i++) {
+                CompoundTag pt = f.liste.get(i).toTag();
+                pt.putUUID("id", f.ids.get(i));
+                pt.put("donnees", f.donnees.get(i));
+                liste.add(pt);
+            }
             t.put("liste", liste);
             t.putInt("actif", f.actif);
             fichesTag.put(uuid.toString(), t);
@@ -174,10 +204,13 @@ public class PersonnageData extends SavedData {
         return n;
     }
 
-    /** Ajoute un personnage et le rend actif. */
-    public void ajouter(UUID uuid, Personnage p) {
+    /** Ajoute un personnage (avec son identifiant) et le rend actif. */
+    public void ajouter(UUID uuid, Personnage p, UUID id, CompoundTag donnees) {
         Fiche f = fiches.computeIfAbsent(uuid, k -> new Fiche());
+        f.completer();
         f.liste.add(p);
+        f.ids.add(id);
+        f.donnees.add(donnees);
         f.actif = f.liste.size() - 1;
         setDirty();
     }
@@ -194,11 +227,19 @@ public class PersonnageData extends SavedData {
     public boolean supprimer(UUID uuid, int index) {
         Fiche f = fiches.get(uuid);
         if (f == null || f.liste.size() <= 1 || index < 0 || index >= f.liste.size()) return false;
+        f.completer();
         f.liste.remove(index);
+        f.ids.remove(index);
+        f.donnees.remove(index);
         if (f.actif == index) f.actif = 0;
         else if (f.actif > index) f.actif--;
         setDirty();
         return true;
+    }
+
+    /** À appeler après avoir modifié les données rangées d'un personnage. */
+    public void modifie() {
+        setDirty();
     }
 
     /** Efface tous les personnages du joueur. */

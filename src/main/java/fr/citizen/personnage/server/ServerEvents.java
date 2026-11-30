@@ -177,7 +177,34 @@ public final class ServerEvents {
             return erreur;
         }
 
-        data.ajouter(sp.getUUID(), p);
+        PersonnageData.Fiche fiche = data.fiche(sp.getUUID());
+        if (!supplementaire || fiche == null || fiche.liste().isEmpty()) {
+            // Premier personnage : il garde les données déjà liées au compte.
+            terminerCreation(sp, p, UUID.randomUUID(), new CompoundTag(), false);
+            return null;
+        }
+        // Personnage en plus : on range les données de l'actuel, le nouveau part de zéro.
+        if (Liaisons.enCours(sp)) return "Un changement de personnage est déjà en cours, patiente un instant.";
+        int ancien = fiche.actif();
+        UUID ancienId = fiche.id(ancien);
+        CompoundTag ancienneDonnees = fiche.donnees(ancien);
+        UUID nouveauId = UUID.randomUUID();
+        CompoundTag nouvellesDonnees = new CompoundTag();
+        Liaisons.changer(sp, ancienId, ancienneDonnees, nouveauId, nouvellesDonnees,
+                () -> {
+                    data.modifie();
+                    terminerCreation(sp, p, nouveauId, nouvellesDonnees, true);
+                },
+                err -> {
+                    sp.sendSystemMessage(Component.literal(err).withStyle(ChatFormatting.RED));
+                    if (depuisEcran) envoyer(sp, new Network.OuvrirCreation(err, true));
+                });
+        return null;
+    }
+
+    private static void terminerCreation(ServerPlayer sp, Personnage p, UUID id, CompoundTag donnees, boolean supplementaire) {
+        PersonnageData data = PersonnageData.get(sp.server);
+        data.ajouter(sp.getUUID(), p, id, donnees);
         BLOQUES.remove(sp.getUUID());
         appliquer(sp, p);
 
@@ -185,14 +212,13 @@ public final class ServerEvents {
                 sp.getGameProfile().getName(), p.nomComplet(), p.descriptionSkin(), data.nombre(sp.getUUID()));
 
         if (supplementaire) {
-            sp.sendSystemMessage(Component.literal("Nouveau personnage créé : tu joues maintenant " + p.nomComplet() + ".")
-                    .withStyle(ChatFormatting.GOLD));
+            sp.sendSystemMessage(Component.literal("Nouveau personnage créé : tu joues maintenant " + p.nomComplet()
+                    + ". Il repart de zéro (banque, entreprise, faction, tenue) et doit se faire recenser.").withStyle(ChatFormatting.GOLD));
         } else {
             envoyerAuRecensement(sp);
             sp.sendSystemMessage(Component.literal("Bienvenue dans le royaume, " + p.nomComplet() + " !").withStyle(ChatFormatting.GOLD));
             sp.sendSystemMessage(Component.literal(Config.MESSAGE_RECENSEMENT.get()).withStyle(ChatFormatting.YELLOW));
         }
-        return null;
     }
 
     /** Le personnage devient celui que tout le monde voit (skin + nom). */
@@ -224,13 +250,33 @@ public final class ServerEvents {
         String erreur = null;
         switch (action) {
             case Network.ActionChoix.JOUER -> {
-                if (!data.changerActif(sp.getUUID(), index)) {
+                PersonnageData.Fiche f = data.fiche(sp.getUUID());
+                if (f == null || index < 0 || index >= f.liste().size()) {
                     erreur = "Personnage introuvable.";
-                } else {
+                } else if (index == f.actif()) {
+                    // Même personnage : rien à échanger.
                     BLOQUES.remove(sp.getUUID());
                     Personnage p = data.get(sp.getUUID());
                     appliquer(sp, p);
-                    sp.sendSystemMessage(Component.literal("Tu joues maintenant " + p.nomComplet() + ".").withStyle(ChatFormatting.GOLD));
+                    sp.sendSystemMessage(Component.literal("Tu joues " + p.nomComplet() + ".").withStyle(ChatFormatting.GOLD));
+                    return null;
+                } else if (Liaisons.enCours(sp)) {
+                    erreur = "Un changement de personnage est déjà en cours, patiente un instant.";
+                } else {
+                    int ancien = f.actif();
+                    Liaisons.changer(sp, f.id(ancien), f.donnees(ancien), f.id(index), f.donnees(index),
+                            () -> {
+                                data.changerActif(sp.getUUID(), index);
+                                data.modifie();
+                                BLOQUES.remove(sp.getUUID());
+                                Personnage p = data.get(sp.getUUID());
+                                appliquer(sp, p);
+                                sp.sendSystemMessage(Component.literal("Tu joues maintenant " + p.nomComplet() + ".").withStyle(ChatFormatting.GOLD));
+                            },
+                            err -> {
+                                sp.sendSystemMessage(Component.literal(err).withStyle(ChatFormatting.RED));
+                                if (depuisEcran && aLeMod(sp)) ouvrirChoix(sp, obligatoire, err);
+                            });
                     return null;
                 }
             }
@@ -247,12 +293,12 @@ public final class ServerEvents {
             case Network.ActionChoix.SUPPRIMER -> {
                 PersonnageData.Fiche f = data.fiche(sp.getUUID());
                 Personnage cible = f != null && index >= 0 && index < f.liste().size() ? f.liste().get(index) : null;
-                boolean etaitActif = f != null && f.actif() == index;
-                if (cible == null || !data.supprimer(sp.getUUID(), index)) {
+                if (cible != null && f.actif() == index) {
+                    erreur = "Tu joues ce personnage : joue d'abord un autre personnage pour pouvoir le supprimer.";
+                } else if (cible == null || Liaisons.enCours(sp) || !data.supprimer(sp.getUUID(), index)) {
                     erreur = "Impossible de supprimer ce personnage (il doit t'en rester au moins un).";
                 } else {
                     CitizenPersonnage.LOGGER.info("Personnage supprimé : {} → {}", sp.getGameProfile().getName(), cible.nomComplet());
-                    if (etaitActif) appliquer(sp, data.get(sp.getUUID()));
                     if (depuisEcran) ouvrirChoix(sp, obligatoire, cible.nomComplet() + " a été supprimé.");
                     else sp.sendSystemMessage(Component.literal(cible.nomComplet() + " a été supprimé.").withStyle(ChatFormatting.GRAY));
                     return null;

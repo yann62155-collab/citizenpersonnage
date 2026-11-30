@@ -108,7 +108,7 @@ public class ChoixScreen extends Screen {
                         envoyer(Network.ActionChoix.SUPPRIMER, selection);
                     }
                 }).bounds(cx + 2 * (l3 + 4), by, l3, 20).build());
-        supprimer.active = liste.size() > 1;
+        supprimer.active = liste.size() > 1 && selection != actif;
 
         if (!obligatoire) {
             addRenderableWidget(Button.builder(Component.literal("✕"), b -> onClose())
