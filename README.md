@@ -35,8 +35,17 @@ Plusieurs personnages (staff OP et joueurs autorisés) :
 - `/personnage` — ouvre l'écran « Tes personnages » (jouer, nouveau, supprimer).
 - `/personnage liste` · `/personnage changer <n>` · `/personnage nouveau` · `/personnage supprimer <n>` · `/personnage annuler`
 - À la connexion, un joueur qui a plusieurs personnages choisit avec lequel il entre dans le royaume.
-- Le personnage joué est celui que tout le monde voit (skin + nom). Inventaire, position et argent
-  restent ceux du compte Minecraft.
+- Le personnage joué est celui que tout le monde voit (skin + nom).
+- **Chaque personnage a ses propres données** dans les autres mods Citizen :
+  - Citizen Economy 0.1.2+ : compte en banque, entreprises (patron, gérant, employé), demandes,
+    **recensement** (donc la ligne de la liste Tab de Citizen Tab), employé de la couronne, factures, notifications ;
+  - Citizen Factions 1.5.0+ : faction, grade, demandes d'adhésion, liens avec les dragons ;
+  - Citizen Tailleur : tenue portée ;
+  - Citizen Métiers : les droits de métier suivent l'entreprise du personnage joué.
+  Le personnage joué utilise l'UUID du compte ; les autres sont rangés sous leur propre identifiant.
+  Un nouveau personnage repart de zéro et doit se faire recenser.
+- Restent communs au compte : inventaire (et donc les pièces dans l'inventaire), position, XP, OP/admin.
+- On ne peut pas supprimer le personnage qu'on joue (en jouer un autre d'abord).
 
 Admins (OP niveau 2) :
 - `/cperso autoriser <joueur> [max]` — autorise un joueur à avoir plusieurs personnages (3 par défaut).
