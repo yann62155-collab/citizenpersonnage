@@ -3,6 +3,7 @@ package fr.citizen.personnage.client;
 import com.mojang.blaze3d.platform.NativeImage;
 import fr.citizen.personnage.CitizenPersonnage;
 import fr.citizen.personnage.data.Personnage;
+import fr.citizen.personnage.data.SkinData;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.client.resources.PlayerSkin;
@@ -15,6 +16,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 
 /**
  * Assemble un skin 64x64 à partir de trois skins sources :
@@ -51,6 +53,56 @@ public final class SkinComposer {
     @Nullable private static DynamicTexture apercuTexture;
     @Nullable private static PlayerSkin apercuSkin;
     @Nullable private static String apercuCle;
+
+    /** Skins personnalisés des joueurs : joueur → (contenu, texture). */
+    private record Perso(String cle, PlayerSkin skin) {}
+    private static final Map<UUID, Perso> PERSOS = new HashMap<>();
+    @Nullable private static Perso apercuPerso;
+
+    /** Texture du skin personnalisé d'un joueur (refaite seulement si son skin a changé). */
+    @Nullable
+    public static PlayerSkin perso(UUID joueur, SkinData data) {
+        if (data == null || data.vide()) return null;
+        Perso p = PERSOS.get(joueur);
+        if (p != null && p.cle().equals(data.cle())) return p.skin();
+        PlayerSkin s = creerPerso(CitizenPersonnage.id("perso/" + joueur), data);
+        if (s == null) return null;
+        PERSOS.put(joueur, new Perso(data.cle(), s));
+        return s;
+    }
+
+    /** Aperçu d'un skin personnalisé (écrans de création, de choix et de modification). */
+    @Nullable
+    public static PlayerSkin apercuPerso(SkinData data) {
+        if (data == null || data.vide()) return null;
+        if (apercuPerso != null && apercuPerso.cle().equals(data.cle())) return apercuPerso.skin();
+        PlayerSkin s = creerPerso(CitizenPersonnage.id("perso/apercu"), data);
+        if (s == null) return null;
+        apercuPerso = new Perso(data.cle(), s);
+        return s;
+    }
+
+    @Nullable
+    private static PlayerSkin creerPerso(ResourceLocation rl, SkinData data) {
+        try {
+            NativeImage img = NativeImage.read(new java.io.ByteArrayInputStream(data.png()));
+            if (img.getWidth() != 64 || img.getHeight() != 64) {
+                img.close();
+                return null;
+            }
+            // register() remplace (et libère) l'ancienne texture du même nom.
+            Minecraft.getInstance().getTextureManager().register(rl, new DynamicTexture(img));
+            return new PlayerSkin(rl, null, null, null, data.fin() ? PlayerSkin.Model.SLIM : PlayerSkin.Model.WIDE, true);
+        } catch (Exception e) {
+            CitizenPersonnage.LOGGER.warn("Skin personnalisé illisible", e);
+            return null;
+        }
+    }
+
+    public static void oublierPerso(UUID joueur) {
+        Perso p = PERSOS.remove(joueur);
+        if (p != null) Minecraft.getInstance().getTextureManager().release(p.skin().texture());
+    }
 
     public static ResourceLocation source(int index) {
         return CitizenPersonnage.id(String.format("textures/skins/s%04d.png", index + 1));
@@ -148,6 +200,10 @@ public final class SkinComposer {
         apercuTexture = null;
         apercuSkin = null;
         apercuCle = null;
+        for (Perso p : PERSOS.values()) mc.getTextureManager().release(p.skin().texture());
+        PERSOS.clear();
+        if (apercuPerso != null) mc.getTextureManager().release(apercuPerso.skin().texture());
+        apercuPerso = null;
         SOURCES.values().forEach(NativeImage::close);
         SOURCES.clear();
     }

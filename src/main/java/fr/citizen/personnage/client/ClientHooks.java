@@ -2,6 +2,7 @@ package fr.citizen.personnage.client;
 
 import fr.citizen.personnage.CitizenPersonnage;
 import fr.citizen.personnage.data.Personnage;
+import fr.citizen.personnage.data.SkinData;
 import fr.citizen.personnage.network.Network;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.ReceivingLevelScreen;
@@ -41,6 +42,26 @@ public final class ClientHooks {
         demander(() -> new PersonnageScreen(e, annulable), !annulable);
     }
 
+    /** Écran de modification du skin du personnage joué (/personnage skin). */
+    public static void ouvrirModification(Network.OuvrirModification p) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.screen instanceof PersonnageScreen ecran && ecran.modification()) {
+            ecran.afficherErreur(p.erreur());
+            return;
+        }
+        if (mc.screen instanceof SkinPersoScreen) return;
+        demander(() -> new PersonnageScreen(p.personnage(), p.skin(), p.erreur()), false);
+    }
+
+    public static void skinJoueur(UUID joueur, SkinData skin) {
+        if (skin == null || skin.vide()) {
+            ClientCache.SKINS.remove(joueur);
+            SkinComposer.oublierPerso(joueur);
+        } else {
+            ClientCache.SKINS.put(joueur, skin);
+        }
+    }
+
     public static void ouvrirChoix(Network.OuvrirChoix p) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.screen instanceof ChoixScreen ecran) {
@@ -65,6 +86,7 @@ public final class ClientHooks {
     static void ecranFerme() {
         if (!obligatoire) ecranEnAttente = null;
         ClientCache.apercu = null;
+        ClientCache.apercuSkin = SkinData.AUCUN;
     }
 
     public static void synchro(Map<UUID, Personnage> personnages, boolean complet) {
@@ -83,6 +105,7 @@ public final class ClientHooks {
 
     public static void retrait(UUID joueur) {
         ClientCache.PERSONNAGES.remove(joueur);
+        skinJoueur(joueur, SkinData.AUCUN);
         rafraichirNoms();
     }
 
@@ -101,11 +124,15 @@ public final class ClientHooks {
         if (!mc.isSameThread()) return null;
         Personnage apercu = ClientCache.apercu;
         if (apercu != null && mc.player != null && uuid.equals(mc.player.getUUID())) {
-            return apercu.monSkin() ? null : SkinComposer.apercu(apercu);
+            if (apercu.monSkin()) return null;
+            if (apercu.perso()) return SkinComposer.apercuPerso(ClientCache.apercuSkin);
+            return SkinComposer.apercu(apercu);
         }
         Personnage p = ClientCache.PERSONNAGES.get(uuid);
         // null = skin d'origine du compte Minecraft (pas de personnage, ou choix « mon propre skin »)
-        return p == null || p.monSkin() ? null : SkinComposer.skin(p);
+        if (p == null || p.monSkin()) return null;
+        if (p.perso()) return SkinComposer.perso(uuid, ClientCache.SKINS.get(uuid));
+        return SkinComposer.skin(p);
     }
 
     // -------------------------------------------------------------- événements
@@ -126,7 +153,9 @@ public final class ClientHooks {
         ecranEnAttente = null;
         obligatoire = false;
         ClientCache.PERSONNAGES.clear();
+        ClientCache.SKINS.clear();
         ClientCache.apercu = null;
+        ClientCache.apercuSkin = SkinData.AUCUN;
         SkinComposer.vider();
     }
 }

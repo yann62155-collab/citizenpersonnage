@@ -28,12 +28,25 @@ public record Personnage(int tete, int corps, int jambes, String prenom, String 
     /** Valeur spéciale : le joueur garde le skin de son compte Minecraft (tête, corps et jambes = -1). */
     public static final int MON_SKIN = -1;
 
+    /** Valeur spéciale : skin personnalisé (fichier PNG ou lien), rangé à part (voir {@link SkinData}). */
+    public static final int PERSO = -2;
+
     public boolean monSkin() {
         return tete == MON_SKIN && corps == MON_SKIN && jambes == MON_SKIN;
     }
 
+    public boolean perso() {
+        return tete == PERSO && corps == PERSO && jambes == PERSO;
+    }
+
+    /** Même personnage avec une autre apparence. */
+    public Personnage avecSkin(int t, int c, int j) {
+        return new Personnage(t, c, j, prenom, nom);
+    }
+
     public String descriptionSkin() {
         return monSkin() ? "son propre skin Minecraft"
+                : perso() ? "skin personnalisé"
                 : "tête " + (tete + 1) + ", corps " + (corps + 1) + ", jambes " + (jambes + 1);
     }
 
@@ -66,9 +79,14 @@ public record Personnage(int tete, int corps, int jambes, String prenom, String 
 
     /** Retourne null si tout est bon, sinon le message d'erreur à afficher. */
     public String verifier() {
-        if (!monSkin() && (!indexValide(tete) || !indexValide(corps) || !indexValide(jambes))) {
+        if (!monSkin() && !perso() && (!indexValide(tete) || !indexValide(corps) || !indexValide(jambes))) {
             return "Numéro de skin invalide (1 à " + SkinCatalog.COUNT + ").";
         }
+        return verifierNoms();
+    }
+
+    @javax.annotation.Nullable
+    public String verifierNoms() {
         if (!nomValide(prenom)) return "Prénom invalide : 2 à 20 lettres (accents, tiret et apostrophe autorisés).";
         if (!nomValide(nom)) return "Nom invalide : 2 à 20 lettres (accents, tiret et apostrophe autorisés).";
         return null;

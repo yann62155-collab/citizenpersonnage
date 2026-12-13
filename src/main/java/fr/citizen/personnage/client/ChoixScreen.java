@@ -1,6 +1,7 @@
 package fr.citizen.personnage.client;
 
 import fr.citizen.personnage.data.Personnage;
+import fr.citizen.personnage.data.SkinData;
 import fr.citizen.personnage.network.Network;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
@@ -25,6 +26,7 @@ public class ChoixScreen extends Screen {
     private static final int PAR_PAGE = 6;
 
     private List<Personnage> liste;
+    private List<SkinData> skins;
     private int actif;
     private int max;
     private boolean obligatoire;
@@ -44,6 +46,7 @@ public class ChoixScreen extends Screen {
 
     private void appliquer(Network.OuvrirChoix p) {
         liste = p.liste();
+        skins = p.skins();
         actif = p.actif();
         max = p.max();
         obligatoire = p.obligatoire();
@@ -122,7 +125,10 @@ public class ChoixScreen extends Screen {
     }
 
     private void majApercu() {
-        if (selection >= 0 && selection < liste.size()) ClientCache.apercu = liste.get(selection);
+        if (selection >= 0 && selection < liste.size()) {
+            ClientCache.apercuSkin = selection < skins.size() ? skins.get(selection) : SkinData.AUCUN;
+            ClientCache.apercu = liste.get(selection);
+        }
     }
 
     @Override
@@ -148,7 +154,7 @@ public class ChoixScreen extends Screen {
         if (selection >= 0 && selection < liste.size()) {
             Personnage p = liste.get(selection);
             g.drawCenteredString(font, p.nomComplet(), px + 75, py + ph - 34, PARCHEMIN);
-            g.drawCenteredString(font, p.monSkin() ? "son propre skin" : "skin " + (p.tete() + 1) + "/" + (p.corps() + 1) + "/" + (p.jambes() + 1),
+            g.drawCenteredString(font, p.monSkin() ? "son propre skin" : p.perso() ? "skin personnalisé" : "skin " + (p.tete() + 1) + "/" + (p.corps() + 1) + "/" + (p.jambes() + 1),
                     px + 75, py + ph - 22, OR_SOMBRE);
         }
         if (minecraft != null && minecraft.player != null) {

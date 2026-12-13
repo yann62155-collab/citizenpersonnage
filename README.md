@@ -10,7 +10,10 @@ Mod NeoForge **21.1.215** (Minecraft 1.21.1, Java 21) pour le serveur RP Citizen
    **2000 skins médiévaux** inclus dans le mod (tous avec un visage visible, **aucun masque,
    casque ni cagoule**), avec un aperçu 3D, des flèches ±1 / ±10, un numéro à taper et des boutons « Hasard ».
    → 2000 × 2000 × 2000 combinaisons possibles.
-3. Ou il coche **« Mon propre skin »** : il garde le skin de son compte Minecraft.
+3. Ou il choisit **« Mon propre skin »** : il garde le skin de son compte Minecraft.
+   Ou **« Skin perso »** : il importe un skin PNG 64×64 depuis un **fichier** de son ordinateur
+   (bouton « Choisir un fichier PNG… » ou glisser-déposer dans la fenêtre du jeu ; sur Mac, glisser-déposer uniquement)
+   ou depuis un **lien** (image directe, ou page NameMC `namemc.com/skin/…`). Modèle bras larges (Steve) ou bras fins (Alex).
 4. Il entre son **prénom** et son **nom** (lettres, accents, tiret, apostrophe ; 2 à 20 caractères,
    mêmes règles que le recensement de Citizen Economy). Noms uniques (réglable).
 5. Une fois validé : son nom RP s'affiche au-dessus de sa tête et dans le chat, il est
@@ -31,6 +34,12 @@ Joueurs :
 - `/personnage aleatoire <Prénom> <Nom>` — skin tiré au hasard.
 - `/personnage monskin <Prénom> <Nom>` — garder son propre skin.
 
+Changer l'apparence de son personnage (le prénom et le nom ne changent pas) :
+- `/personnage skin` — ouvre l'écran d'apparence (skins du royaume, son propre skin, ou skin perso depuis un fichier ou un lien).
+- `/personnage skin lien <lien>` · `/personnage skin lien_bras_fins <lien>` — skin perso depuis un lien (marche aussi sans le mod, ex. console).
+- `/personnage skin numeros <tête> <corps> <jambes>` · `/personnage skin monskin`
+- Le serveur vérifie chaque skin perso (PNG 64×64, 1 Mo max) et le réenregistre avant de l'envoyer aux autres joueurs.
+
 Plusieurs personnages (staff OP et joueurs autorisés) :
 - `/personnage` — ouvre l'écran « Tes personnages » (jouer, nouveau, supprimer).
 - `/personnage liste` · `/personnage changer <n>` · `/personnage nouveau` · `/personnage supprimer <n>` · `/personnage annuler`
@@ -44,7 +53,12 @@ Plusieurs personnages (staff OP et joueurs autorisés) :
   - Citizen Métiers : les droits de métier suivent l'entreprise du personnage joué.
   Le personnage joué utilise l'UUID du compte ; les autres sont rangés sous leur propre identifiant.
   Un nouveau personnage repart de zéro et doit se faire recenser.
-- Restent communs au compte : inventaire (et donc les pièces dans l'inventaire), position, XP, OP/admin.
+  - **Inventaire** (armure et main secondaire comprises) et **coffre de l'Ender** : chaque personnage a les siens.
+    Au changement, l'objet tenu à la souris et la grille de craft retournent d'abord dans l'inventaire, puis le serveur
+    enregistre tout de suite (pas de perte ni de copie d'objets en cas de crash). Un nouveau personnage arrive les mains vides.
+    Les personnages créés avant la 1.4.0 : celui qui est joué garde l'inventaire actuel, les autres commencent vides.
+- Restent communs au compte : position, XP, OP/admin.
+- Supprimer un personnage supprime aussi son inventaire rangé.
 - On ne peut pas supprimer le personnage qu'on joue (en jouer un autre d'abord).
 
 Admins (OP niveau 2) :
@@ -64,6 +78,8 @@ Admins (OP niveau 2) :
 - `nomsUniques` (true)
 - `maxPersonnagesStaff` (5) — personnages max pour le staff OP (1 = pas de multi-personnages pour le staff).
 - `maxPersonnagesAutorises` (3) — valeur par défaut de `/cperso autoriser`.
+- `modificationSkin` (true) — les joueurs peuvent changer l'apparence de leur personnage (`/personnage skin`). Le staff OP peut toujours.
+- `inventaireParPersonnage` (true) — un inventaire et un coffre de l'Ender par personnage.
 - `messageRecensement`
 
 ## Pour les autres mods Citizen

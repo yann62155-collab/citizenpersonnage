@@ -1,6 +1,9 @@
 package fr.citizen.personnage.server;
 
 import fr.citizen.personnage.CitizenPersonnage;
+import fr.citizen.personnage.Config;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.fml.ModList;
@@ -22,7 +25,8 @@ import java.util.function.Supplier;
  * - Citizen Economy : banque, entreprises, recensement (donc la liste Tab), employé de la couronne… ;
  * - Citizen Factions : faction, grade, liens avec les dragons ;
  * - Citizen Tailleur : tenue portée ;
- * - Citizen Métiers : relit tout de suite les métiers du joueur.
+ * - Citizen Métiers : relit tout de suite les métiers du joueur ;
+ * - et l'inventaire + le coffre de l'Ender (rangés par Citizen Personnage lui-même).
  * Le personnage joué utilise l'UUID du compte ; les autres sont rangés sous leur propre identifiant.
  */
 final class Liaisons {
@@ -59,14 +63,65 @@ final class Liaisons {
                     echec.accept("Le changement de personnage a échoué (Citizen Economy). Rien n'a été modifié.");
                     return;
                 }
+                if (sp.hasDisconnected()) {
+                    // Le joueur est parti pendant l'échange : on remet Citizen Economy comme avant.
+                    CitizenPersonnage.LOGGER.warn("{} s'est déconnecté pendant le changement de personnage : annulation", pseudo);
+                    try {
+                        economie(compte, nouveauId, ancienId, pseudo);
+                    } catch (Throwable ignored) {
+                    }
+                    return;
+                }
+                inventaire(sp, ancienneDonnees, nouvellesDonnees);
                 factions(compte, ancienId, nouveauId);
                 tailleur(sp, ancienneDonnees, nouvellesDonnees);
                 metiers(compte);
                 fin.run();
+                sauvegarder(sp);
             } finally {
                 EN_COURS.remove(compte);
             }
         }));
+    }
+
+    // -------------------------------------------------------------- Inventaire
+
+    /**
+     * Range l'inventaire (armure et main secondaire comprises) et le coffre de l'Ender du personnage quitté,
+     * puis donne ceux du personnage repris (vides pour un nouveau personnage).
+     */
+    private static void inventaire(ServerPlayer sp, CompoundTag ancienne, CompoundTag nouvelle) {
+        if (!Config.lire(Config.INVENTAIRE_PAR_PERSONNAGE, true)) return;
+        try {
+            // Ferme le coffre ou l'atelier ouvert : l'objet tenu à la souris et la grille de craft reviennent dans l'inventaire.
+            sp.closeContainer();
+            sp.inventoryMenu.removed(sp);
+            ancienne.put("inventaire", sp.getInventory().save(new ListTag()));
+            ancienne.put("coffreEnder", sp.getEnderChestInventory().createTag(sp.registryAccess()));
+
+            sp.getInventory().clearContent();
+            sp.getEnderChestInventory().clearContent();
+            sp.getInventory().load(nouvelle.getList("inventaire", Tag.TAG_COMPOUND));
+            sp.getEnderChestInventory().fromTag(nouvelle.getList("coffreEnder", Tag.TAG_COMPOUND), sp.registryAccess());
+            // Ces objets sont maintenant sur le joueur : on n'en garde pas de copie (pas de duplication possible).
+            nouvelle.remove("inventaire");
+            nouvelle.remove("coffreEnder");
+
+            sp.getInventory().setChanged();
+            sp.inventoryMenu.sendAllDataToRemote();
+        } catch (Throwable t) {
+            CitizenPersonnage.LOGGER.error("Changement d'inventaire impossible pour {}", sp.getGameProfile().getName(), t);
+        }
+    }
+
+    /** Enregistre tout de suite le joueur et les personnages (évite toute perte ou copie d'objets en cas de crash). */
+    private static void sauvegarder(ServerPlayer sp) {
+        try {
+            sp.server.getPlayerList().saveAll();
+            sp.server.overworld().getDataStorage().save();
+        } catch (Throwable t) {
+            CitizenPersonnage.LOGGER.warn("Sauvegarde après changement de personnage impossible", t);
+        }
     }
 
     // ---------------------------------------------------------------- Economy

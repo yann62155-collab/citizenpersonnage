@@ -11,6 +11,7 @@ import fr.citizen.personnage.Config;
 import fr.citizen.personnage.SkinCatalog;
 import fr.citizen.personnage.data.Personnage;
 import fr.citizen.personnage.data.PersonnageData;
+import fr.citizen.personnage.data.SkinData;
 import fr.citizen.personnage.network.Network;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
@@ -98,6 +99,18 @@ public final class ServerEvents {
 
         // Le joueur reçoit les apparences de tout le monde.
         envoyer(sp, new Network.Synchro(new java.util.HashMap<>(data.tous()), true));
+        // Skins personnalisés (fichier / lien) : il reçoit ceux des joueurs en ligne, les autres reçoivent le sien.
+        for (ServerPlayer autre : sp.server.getPlayerList().getPlayers()) {
+            SkinData s = data.skinActif(autre.getUUID());
+            if (!s.vide()) envoyer(sp, new Network.SkinJoueur(autre.getUUID(), s));
+        }
+        SkinData mien = data.skinActif(sp.getUUID());
+        if (!mien.vide()) {
+            Network.SkinJoueur paquet = new Network.SkinJoueur(sp.getUUID(), mien);
+            for (ServerPlayer autre : sp.server.getPlayerList().getPlayers()) {
+                if (autre != sp) envoyer(autre, paquet);
+            }
+        }
 
         Personnage p = data.get(sp.getUUID());
         if (p == null) {
@@ -150,13 +163,21 @@ public final class ServerEvents {
     private static void ouvrirChoix(ServerPlayer sp, boolean obligatoire, String message) {
         PersonnageData.Fiche f = PersonnageData.get(sp.server).fiche(sp.getUUID());
         if (f == null) return;
-        envoyer(sp, new Network.OuvrirChoix(new java.util.ArrayList<>(f.liste()), f.actif(), maxPersonnages(sp), obligatoire, message));
+        PersonnageData data = PersonnageData.get(sp.server);
+        java.util.List<SkinData> skins = new java.util.ArrayList<>();
+        for (int i = 0; i < f.liste().size(); i++) skins.add(data.skin(sp.getUUID(), i));
+        envoyer(sp, new Network.OuvrirChoix(new java.util.ArrayList<>(f.liste()), skins, f.actif(), maxPersonnages(sp), obligatoire, message));
     }
 
     // --------------------------------------------------------- création validée
 
-    /** Valide et enregistre un personnage. Retourne null si OK, sinon le message d'erreur. */
+    /** Création sans skin personnalisé (commandes, menus console). */
     public static String creerPersonnage(ServerPlayer sp, Personnage brut, boolean depuisEcran) {
+        return creerPersonnage(sp, brut, SkinData.AUCUN, depuisEcran);
+    }
+
+    /** Valide et enregistre un personnage. Retourne null si OK, sinon le message d'erreur. */
+    public static String creerPersonnage(ServerPlayer sp, Personnage brut, SkinData skinBrut, boolean depuisEcran) {
         Mode mode = mode(sp);
         if (mode != Mode.CREATION_OBLIGATOIRE && mode != Mode.CREATION_SUPPLEMENTAIRE) {
             return "Tu n'es pas en train de créer un personnage. Staff et joueurs autorisés : /personnage nouveau";
@@ -166,6 +187,12 @@ public final class ServerEvents {
                 Personnage.capitaliser(brut.prenom()), Personnage.capitaliser(brut.nom()));
         PersonnageData data = PersonnageData.get(sp.server);
         String erreur = p.verifier();
+        SkinData skin = SkinData.AUCUN;
+        if (erreur == null && p.perso()) {
+            SkinsServeur.Resultat r = SkinsServeur.nettoyer(skinBrut.png(), skinBrut.fin());
+            if (r.erreur() != null) erreur = r.erreur();
+            else skin = r.skin();
+        }
         if (erreur == null && Config.NOMS_UNIQUES.get() && data.nomPris(p.prenom(), p.nom())) {
             erreur = "Un habitant du royaume porte déjà le nom « " + p.nomComplet() + " ».";
         }
@@ -180,7 +207,9 @@ public final class ServerEvents {
         PersonnageData.Fiche fiche = data.fiche(sp.getUUID());
         if (!supplementaire || fiche == null || fiche.liste().isEmpty()) {
             // Premier personnage : il garde les données déjà liées au compte.
-            terminerCreation(sp, p, UUID.randomUUID(), new CompoundTag(), false);
+            CompoundTag donnees = new CompoundTag();
+            skin.ecrire(donnees);
+            terminerCreation(sp, p, UUID.randomUUID(), donnees, false);
             return null;
         }
         // Personnage en plus : on range les données de l'actuel, le nouveau part de zéro.
@@ -190,6 +219,7 @@ public final class ServerEvents {
         CompoundTag ancienneDonnees = fiche.donnees(ancien);
         UUID nouveauId = UUID.randomUUID();
         CompoundTag nouvellesDonnees = new CompoundTag();
+        skin.ecrire(nouvellesDonnees);
         Liaisons.changer(sp, ancienId, ancienneDonnees, nouveauId, nouvellesDonnees,
                 () -> {
                     data.modifie();
@@ -213,7 +243,7 @@ public final class ServerEvents {
 
         if (supplementaire) {
             sp.sendSystemMessage(Component.literal("Nouveau personnage créé : tu joues maintenant " + p.nomComplet()
-                    + ". Il repart de zéro (banque, entreprise, faction, tenue) et doit se faire recenser.").withStyle(ChatFormatting.GOLD));
+                    + ". Il repart de zéro (inventaire, banque, entreprise, faction, tenue) et doit se faire recenser.").withStyle(ChatFormatting.GOLD));
         } else {
             envoyerAuRecensement(sp);
             sp.sendSystemMessage(Component.literal("Bienvenue dans le royaume, " + p.nomComplet() + " !").withStyle(ChatFormatting.GOLD));
@@ -223,9 +253,15 @@ public final class ServerEvents {
 
     /** Le personnage devient celui que tout le monde voit (skin + nom). */
     private static void appliquer(ServerPlayer sp, Personnage p) {
-        ecrireTagPersistant(sp, p, PersonnageData.get(sp.server).nombre(sp.getUUID()));
+        PersonnageData data = PersonnageData.get(sp.server);
+        ecrireTagPersistant(sp, p, data.nombre(sp.getUUID()));
+        // Le skin personnalisé part avant le personnage : la texture est prête quand le personnage change.
+        Network.SkinJoueur skin = new Network.SkinJoueur(sp.getUUID(), data.skinActif(sp.getUUID()));
         Network.Synchro maj = new Network.Synchro(Map.of(sp.getUUID(), p), false);
-        for (ServerPlayer autre : sp.server.getPlayerList().getPlayers()) envoyer(autre, maj);
+        for (ServerPlayer autre : sp.server.getPlayerList().getPlayers()) {
+            envoyer(autre, skin);
+            envoyer(autre, maj);
+        }
         sp.refreshDisplayName();
         sp.refreshTabListName();
     }
@@ -236,6 +272,105 @@ public final class ServerEvents {
         BedrockCompat.oublier(sp.getUUID());
         Personnage p = PersonnageData.get(sp.server).get(sp.getUUID());
         if (p != null) sp.sendSystemMessage(Component.literal("Création annulée : tu restes " + p.nomComplet() + ".").withStyle(ChatFormatting.GRAY));
+    }
+
+    // ------------------------------------------------------ modification du skin
+
+    /**
+     * Change l'apparence du personnage joué (catalogue, son propre skin ou skin personnalisé).
+     * Le prénom et le nom ne changent pas. Retourne null si OK, sinon l'erreur.
+     */
+    @Nullable
+    public static String modifierSkin(ServerPlayer sp, Personnage brut, SkinData skinBrut, boolean depuisEcran) {
+        PersonnageData data = PersonnageData.get(sp.server);
+        Personnage actuel = data.get(sp.getUUID());
+        String erreur = null;
+        Personnage p = null;
+        SkinData skin = SkinData.AUCUN;
+        if (actuel == null || enCreation(sp)) {
+            erreur = "Crée ou choisis d'abord ton personnage.";
+        } else if (!Config.lire(Config.MODIFICATION_SKIN, true) && !sp.hasPermissions(2)) {
+            erreur = "La modification du skin est désactivée sur ce serveur.";
+        } else if (Liaisons.enCours(sp)) {
+            erreur = "Un changement de personnage est en cours, patiente un instant.";
+        } else {
+            p = actuel.avecSkin(brut.tete(), brut.corps(), brut.jambes());
+            erreur = p.verifier();
+            if (erreur == null && p.perso()) {
+                SkinsServeur.Resultat r = SkinsServeur.nettoyer(skinBrut.png(), skinBrut.fin());
+                if (r.erreur() != null) erreur = r.erreur();
+                else skin = r.skin();
+            }
+        }
+        if (erreur != null) {
+            if (depuisEcran && actuel != null) {
+                envoyer(sp, new Network.OuvrirModification(actuel, data.skinActif(sp.getUUID()), erreur));
+            }
+            return erreur;
+        }
+        data.modifierSkinActif(sp.getUUID(), p, skin);
+        appliquer(sp, p);
+        CitizenPersonnage.LOGGER.info("Skin modifié : {} ({}) → {}", sp.getGameProfile().getName(), p.nomComplet(), p.descriptionSkin());
+        sp.sendSystemMessage(Component.literal("Apparence de " + p.nomComplet() + " modifiée (" + p.descriptionSkin() + ").")
+                .withStyle(ChatFormatting.GOLD));
+        return null;
+    }
+
+    private static int cmdSkin(CommandContext<CommandSourceStack> c) throws CommandSyntaxException {
+        ServerPlayer sp = c.getSource().getPlayerOrException();
+        PersonnageData data = PersonnageData.get(sp.server);
+        Personnage p = data.get(sp.getUUID());
+        if (p == null || enCreation(sp)) {
+            c.getSource().sendFailure(Component.literal("Crée ou choisis d'abord ton personnage."));
+            return 0;
+        }
+        if (aLeMod(sp)) {
+            envoyer(sp, new Network.OuvrirModification(p, data.skinActif(sp.getUUID()), ""));
+            return 1;
+        }
+        sp.sendSystemMessage(Component.literal("⚜ Changer l'apparence de " + p.nomComplet() + " ⚜").withStyle(ChatFormatting.GOLD));
+        sp.sendSystemMessage(Component.literal("/personnage skin lien <lien vers un skin PNG 64×64>").withStyle(ChatFormatting.WHITE));
+        sp.sendSystemMessage(Component.literal("/personnage skin lien_bras_fins <lien> (modèle aux bras fins)").withStyle(ChatFormatting.WHITE));
+        sp.sendSystemMessage(Component.literal("/personnage skin numeros <tête> <corps> <jambes>").withStyle(ChatFormatting.WHITE));
+        sp.sendSystemMessage(Component.literal("/personnage skin monskin").withStyle(ChatFormatting.WHITE));
+        return 1;
+    }
+
+    private static int cmdSkinNumeros(CommandContext<CommandSourceStack> c, int t, int co, int j) throws CommandSyntaxException {
+        ServerPlayer sp = c.getSource().getPlayerOrException();
+        Personnage p = PersonnageData.get(sp.server).get(sp.getUUID());
+        String erreur = modifierSkin(sp, p == null ? new Personnage(t, co, j, "", "") : p.avecSkin(t, co, j), SkinData.AUCUN, false);
+        if (erreur != null) {
+            c.getSource().sendFailure(Component.literal(erreur));
+            return 0;
+        }
+        return 1;
+    }
+
+    private static int cmdSkinLien(CommandContext<CommandSourceStack> c, boolean fin) throws CommandSyntaxException {
+        ServerPlayer sp = c.getSource().getPlayerOrException();
+        String lien = StringArgumentType.getString(c, "lien");
+        Personnage p = PersonnageData.get(sp.server).get(sp.getUUID());
+        if (p == null || enCreation(sp)) {
+            c.getSource().sendFailure(Component.literal("Crée ou choisis d'abord ton personnage."));
+            return 0;
+        }
+        sp.sendSystemMessage(Component.literal("Téléchargement du skin…").withStyle(ChatFormatting.GRAY));
+        UUID uuid = sp.getUUID();
+        MinecraftServer server = sp.server;
+        SkinsServeur.telecharger(lien, fin).thenAccept(r -> server.execute(() -> {
+            ServerPlayer joueur = server.getPlayerList().getPlayer(uuid);
+            if (joueur == null) return;
+            if (r.erreur() != null) {
+                joueur.sendSystemMessage(Component.literal(r.erreur()).withStyle(ChatFormatting.RED));
+                return;
+            }
+            Personnage actuel = PersonnageData.get(server).get(uuid);
+            if (actuel == null) return;
+            String erreur = modifierSkin(joueur, actuel.avecSkin(Personnage.PERSO, Personnage.PERSO, Personnage.PERSO), r.skin(), false);
+            if (erreur != null) joueur.sendSystemMessage(Component.literal(erreur).withStyle(ChatFormatting.RED));
+        }));
+        return 1;
     }
 
     // ------------------------------------------------------ plusieurs personnages
@@ -297,10 +432,12 @@ public final class ServerEvents {
                     erreur = "Tu joues ce personnage : joue d'abord un autre personnage pour pouvoir le supprimer.";
                 } else if (cible == null || Liaisons.enCours(sp) || !data.supprimer(sp.getUUID(), index)) {
                     erreur = "Impossible de supprimer ce personnage (il doit t'en rester au moins un).";
+
                 } else {
                     CitizenPersonnage.LOGGER.info("Personnage supprimé : {} → {}", sp.getGameProfile().getName(), cible.nomComplet());
-                    if (depuisEcran) ouvrirChoix(sp, obligatoire, cible.nomComplet() + " a été supprimé.");
-                    else sp.sendSystemMessage(Component.literal(cible.nomComplet() + " a été supprimé.").withStyle(ChatFormatting.GRAY));
+                    String msg = cible.nomComplet() + " a été supprimé (avec son inventaire).";
+                    if (depuisEcran) ouvrirChoix(sp, obligatoire, msg);
+                    else sp.sendSystemMessage(Component.literal(msg).withStyle(ChatFormatting.GRAY));
                     return null;
                 }
             }
@@ -440,6 +577,25 @@ public final class ServerEvents {
                                         RANDOM.nextInt(SkinCatalog.COUNT),
                                         RANDOM.nextInt(SkinCatalog.COUNT),
                                         RANDOM.nextInt(SkinCatalog.COUNT)))))
+                // Modifier l'apparence du personnage joué
+                .then(Commands.literal("skin")
+                        .executes(ServerEvents::cmdSkin)
+                        .then(Commands.literal("lien")
+                                .then(Commands.argument("lien", StringArgumentType.greedyString())
+                                        .executes(c -> cmdSkinLien(c, false))))
+                        .then(Commands.literal("lien_bras_fins")
+                                .then(Commands.argument("lien", StringArgumentType.greedyString())
+                                        .executes(c -> cmdSkinLien(c, true))))
+                        .then(Commands.literal("monskin")
+                                .executes(c -> cmdSkinNumeros(c, Personnage.MON_SKIN, Personnage.MON_SKIN, Personnage.MON_SKIN)))
+                        .then(Commands.literal("numeros")
+                                .then(Commands.argument("tete", IntegerArgumentType.integer(1, SkinCatalog.COUNT))
+                                        .then(Commands.argument("corps", IntegerArgumentType.integer(1, SkinCatalog.COUNT))
+                                                .then(Commands.argument("jambes", IntegerArgumentType.integer(1, SkinCatalog.COUNT))
+                                                        .executes(c -> cmdSkinNumeros(c,
+                                                                IntegerArgumentType.getInteger(c, "tete") - 1,
+                                                                IntegerArgumentType.getInteger(c, "corps") - 1,
+                                                                IntegerArgumentType.getInteger(c, "jambes") - 1)))))))
                 // Plusieurs personnages (staff et joueurs autorisés)
                 .then(Commands.literal("liste").executes(ServerEvents::cmdListe))
                 .then(Commands.literal("nouveau").executes(c -> cmdAction(c, Network.ActionChoix.NOUVEAU, 0)))

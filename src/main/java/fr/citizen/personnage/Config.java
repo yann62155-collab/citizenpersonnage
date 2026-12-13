@@ -11,6 +11,8 @@ public final class Config {
     public static final ModConfigSpec.ConfigValue<String> MESSAGE_RECENSEMENT;
     public static final ModConfigSpec.IntValue MAX_STAFF;
     public static final ModConfigSpec.IntValue MAX_AUTORISE;
+    public static final ModConfigSpec.BooleanValue MODIFICATION_SKIN;
+    public static final ModConfigSpec.BooleanValue INVENTAIRE_PAR_PERSONNAGE;
 
     static {
         ModConfigSpec.Builder b = new ModConfigSpec.Builder();
@@ -32,6 +34,13 @@ public final class Config {
         MAX_AUTORISE = b
                 .comment("Nombre maximum de personnages par défaut pour un joueur autorisé avec /cperso autoriser <joueur>.")
                 .defineInRange("maxPersonnagesAutorises", 3, 2, 20);
+        MODIFICATION_SKIN = b
+                .comment("Les joueurs peuvent changer l'apparence de leur personnage avec /personnage skin",
+                        "(catalogue, leur propre skin, ou un skin perso depuis un fichier PNG ou un lien). Le staff OP peut toujours.")
+                .define("modificationSkin", true);
+        INVENTAIRE_PAR_PERSONNAGE = b
+                .comment("Chaque personnage a son propre inventaire (armure et main secondaire comprises) et son propre coffre de l'Ender.")
+                .define("inventaireParPersonnage", true);
         MESSAGE_RECENSEMENT = b
                 .comment("Message affiché une fois le personnage créé.")
                 .define("messageRecensement",

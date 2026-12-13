@@ -2,6 +2,7 @@ package fr.citizen.personnage.network;
 
 import fr.citizen.personnage.CitizenPersonnage;
 import fr.citizen.personnage.data.Personnage;
+import fr.citizen.personnage.data.SkinData;
 import fr.citizen.personnage.server.ServerEvents;
 import io.netty.buffer.ByteBuf;
 import net.minecraft.core.UUIDUtil;
@@ -70,11 +71,12 @@ public final class Network {
      * Serveur → client : ouvre l'écran de choix du personnage (joueurs avec plusieurs personnages).
      * obligatoire = à la connexion, l'écran ne peut pas être fermé sans choisir.
      */
-    public record OuvrirChoix(List<Personnage> liste, int actif, int max, boolean obligatoire, String message)
+    public record OuvrirChoix(List<Personnage> liste, List<SkinData> skins, int actif, int max, boolean obligatoire, String message)
             implements CustomPacketPayload {
         public static final Type<OuvrirChoix> TYPE = new Type<>(CitizenPersonnage.id("ouvrir_choix"));
         public static final StreamCodec<ByteBuf, OuvrirChoix> CODEC = StreamCodec.composite(
                 Personnage.STREAM_CODEC.apply(ByteBufCodecs.list(32)), OuvrirChoix::liste,
+                SkinData.STREAM_CODEC.apply(ByteBufCodecs.list(32)), OuvrirChoix::skins,
                 ByteBufCodecs.VAR_INT, OuvrirChoix::actif,
                 ByteBufCodecs.VAR_INT, OuvrirChoix::max,
                 ByteBufCodecs.BOOL, OuvrirChoix::obligatoire,
@@ -117,11 +119,56 @@ public final class Network {
         }
     }
 
-    /** Client → serveur : le joueur valide son personnage. */
-    public record Creer(Personnage personnage) implements CustomPacketPayload {
+    /** Client → serveur : le joueur valide son personnage (skin = son skin personnalisé, s'il en a choisi un). */
+    public record Creer(Personnage personnage, SkinData skin) implements CustomPacketPayload {
         public static final Type<Creer> TYPE = new Type<>(CitizenPersonnage.id("creer"));
-        public static final StreamCodec<ByteBuf, Creer> CODEC =
-                Personnage.STREAM_CODEC.map(Creer::new, Creer::personnage);
+        public static final StreamCodec<ByteBuf, Creer> CODEC = StreamCodec.composite(
+                Personnage.STREAM_CODEC, Creer::personnage,
+                SkinData.STREAM_CODEC, Creer::skin,
+                Creer::new);
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    /** Serveur → client : skin personnalisé d'un joueur (vide = il n'en a plus). */
+    public record SkinJoueur(UUID joueur, SkinData skin) implements CustomPacketPayload {
+        public static final Type<SkinJoueur> TYPE = new Type<>(CitizenPersonnage.id("skin_joueur"));
+        public static final StreamCodec<ByteBuf, SkinJoueur> CODEC = StreamCodec.composite(
+                UUIDUtil.STREAM_CODEC, SkinJoueur::joueur,
+                SkinData.STREAM_CODEC, SkinJoueur::skin,
+                SkinJoueur::new);
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    /** Serveur → client : ouvre l'écran de modification du skin du personnage joué. */
+    public record OuvrirModification(Personnage personnage, SkinData skin, String erreur) implements CustomPacketPayload {
+        public static final Type<OuvrirModification> TYPE = new Type<>(CitizenPersonnage.id("ouvrir_modification"));
+        public static final StreamCodec<ByteBuf, OuvrirModification> CODEC = StreamCodec.composite(
+                Personnage.STREAM_CODEC, OuvrirModification::personnage,
+                SkinData.STREAM_CODEC, OuvrirModification::skin,
+                ByteBufCodecs.stringUtf8(256), OuvrirModification::erreur,
+                OuvrirModification::new);
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    /** Client → serveur : nouvelle apparence du personnage joué (seuls tête/corps/jambes comptent). */
+    public record Modifier(Personnage personnage, SkinData skin) implements CustomPacketPayload {
+        public static final Type<Modifier> TYPE = new Type<>(CitizenPersonnage.id("modifier"));
+        public static final StreamCodec<ByteBuf, Modifier> CODEC = StreamCodec.composite(
+                Personnage.STREAM_CODEC, Modifier::personnage,
+                SkinData.STREAM_CODEC, Modifier::skin,
+                Modifier::new);
 
         @Override
         public Type<? extends CustomPacketPayload> type() {
@@ -130,7 +177,7 @@ public final class Network {
     }
 
     public static void register(RegisterPayloadHandlersEvent event) {
-        PayloadRegistrar r = event.registrar("1").optional();
+        PayloadRegistrar r = event.registrar("2").optional();
         // Les lambdas « client » ne sont exécutées que côté client : aucune classe client n'est chargée sur le serveur.
         r.playToClient(OuvrirCreation.TYPE, OuvrirCreation.CODEC,
                 (p, ctx) -> ctx.enqueueWork(() -> fr.citizen.personnage.client.ClientHooks.ouvrirCreation(p.erreur(), p.annulable())));
@@ -140,6 +187,13 @@ public final class Network {
                 (p, ctx) -> ctx.enqueueWork(() -> fr.citizen.personnage.client.ClientHooks.synchro(p.personnages(), p.complet())));
         r.playToClient(Retrait.TYPE, Retrait.CODEC,
                 (p, ctx) -> ctx.enqueueWork(() -> fr.citizen.personnage.client.ClientHooks.retrait(p.joueur())));
+        r.playToClient(SkinJoueur.TYPE, SkinJoueur.CODEC,
+                (p, ctx) -> ctx.enqueueWork(() -> fr.citizen.personnage.client.ClientHooks.skinJoueur(p.joueur(), p.skin())));
+        r.playToClient(OuvrirModification.TYPE, OuvrirModification.CODEC,
+                (p, ctx) -> ctx.enqueueWork(() -> fr.citizen.personnage.client.ClientHooks.ouvrirModification(p)));
+        r.playToServer(Modifier.TYPE, Modifier.CODEC, (p, ctx) -> ctx.enqueueWork(() -> {
+            if (ctx.player() instanceof ServerPlayer sp) ServerEvents.modifierSkin(sp, p.personnage(), p.skin(), true);
+        }));
         r.playToServer(Creer.TYPE, Creer.CODEC, Network::recevoirCreation);
         r.playToServer(ActionChoix.TYPE, ActionChoix.CODEC, (p, ctx) -> ctx.enqueueWork(() -> {
             if (ctx.player() instanceof ServerPlayer sp) ServerEvents.actionChoix(sp, p.action(), p.index(), true);
@@ -152,7 +206,7 @@ public final class Network {
     private static void recevoirCreation(Creer p, IPayloadContext ctx) {
         ctx.enqueueWork(() -> {
             if (ctx.player() instanceof ServerPlayer sp) {
-                ServerEvents.creerPersonnage(sp, p.personnage(), true);
+                ServerEvents.creerPersonnage(sp, p.personnage(), p.skin(), true);
             }
         });
     }

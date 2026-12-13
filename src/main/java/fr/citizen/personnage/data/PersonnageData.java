@@ -237,6 +237,32 @@ public class PersonnageData extends SavedData {
         return true;
     }
 
+    /** Change l'apparence du personnage joué (le nom ne change pas) et range son skin personnalisé. */
+    public boolean modifierSkinActif(UUID uuid, Personnage p, SkinData skin) {
+        Fiche f = fiches.get(uuid);
+        if (f == null || f.personnageActif() == null) return false;
+        f.completer();
+        f.liste.set(f.actif, p);
+        skin.ecrire(f.donnees.get(f.actif));
+        setDirty();
+        return true;
+    }
+
+    /** Skin personnalisé du personnage n°index (AUCUN si ce n'est pas un skin personnalisé). */
+    public SkinData skin(UUID uuid, int index) {
+        Fiche f = fiches.get(uuid);
+        if (f == null || index < 0 || index >= f.liste.size()) return SkinData.AUCUN;
+        f.completer();
+        return f.liste.get(index).perso() ? SkinData.lire(f.donnees.get(index)) : SkinData.AUCUN;
+    }
+
+    /** Skin personnalisé du personnage joué (AUCUN si ce n'est pas un skin personnalisé). */
+    public SkinData skinActif(UUID uuid) {
+        Fiche f = fiches.get(uuid);
+        if (f == null || f.personnageActif() == null) return SkinData.AUCUN;
+        return skin(uuid, f.actif);
+    }
+
     /** À appeler après avoir modifié les données rangées d'un personnage. */
     public void modifie() {
         setDirty();
