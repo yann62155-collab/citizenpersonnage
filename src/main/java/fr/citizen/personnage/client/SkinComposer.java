@@ -3,6 +3,7 @@ package fr.citizen.personnage.client;
 import com.mojang.blaze3d.platform.NativeImage;
 import fr.citizen.personnage.CitizenPersonnage;
 import fr.citizen.personnage.data.Personnage;
+import fr.citizen.personnage.data.Resolution;
 import fr.citizen.personnage.data.SkinData;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.DynamicTexture;
@@ -13,20 +14,23 @@ import net.minecraft.server.packs.resources.Resource;
 import javax.annotation.Nullable;
 import java.io.InputStream;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Assemble un skin 64x64 à partir de trois skins sources :
+ * Assemble un skin à partir de trois skins sources :
  * la tête du premier, le torse + les bras du deuxième, les jambes du troisième.
+ * Les skins peuvent faire de 64x64 à 1024x1024 (HD) : le skin assemblé prend la plus grande taille
+ * des trois, les parties plus petites sont agrandies sans flou.
  * Les textures assemblées sont mises en cache par combinaison.
  */
 public final class SkinComposer {
     private SkinComposer() {}
 
-    // Rectangles {x1, y1, x2, y2} de la texture Minecraft 64x64 (format classique).
+    // Rectangles {x1, y1, x2, y2} de la texture Minecraft, exprimés pour un skin 64x64 (format classique).
     private static final int[][] TETE = {{0, 0, 64, 16}};
     private static final int[][] CORPS = {
             {16, 16, 40, 32}, {40, 16, 56, 32},   // torse + bras droit
@@ -37,17 +41,11 @@ public final class SkinComposer {
             {16, 48, 32, 64}, {0, 48, 16, 64}};   // jambe gauche + surcouche
 
     private static final Map<String, PlayerSkin> CACHE = new HashMap<>();
-    /** Petit cache LRU des skins sources (évite de garder 2000 images en mémoire). */
-    private static final Map<Integer, NativeImage> SOURCES = new LinkedHashMap<>(64, 0.75f, true) {
-        @Override
-        protected boolean removeEldestEntry(Map.Entry<Integer, NativeImage> eldest) {
-            if (size() > 48) {
-                eldest.getValue().close();
-                return true;
-            }
-            return false;
-        }
-    };
+
+    /** Skins sources gardés en mémoire : au plus ~16 millions de pixels (64 Mo), soit 4096 skins 64x64 ou 16 skins 1024x1024. */
+    private static final long PIXELS_MAX = 16L * 1024 * 1024;
+    private static final LinkedHashMap<Integer, NativeImage> SOURCES = new LinkedHashMap<>(64, 0.75f, true);
+    private static long pixelsSources;
 
     /** Texture unique réutilisée pour l'aperçu de l'écran de création. */
     @Nullable private static DynamicTexture apercuTexture;
@@ -86,7 +84,7 @@ public final class SkinComposer {
     private static PlayerSkin creerPerso(ResourceLocation rl, SkinData data) {
         try {
             NativeImage img = NativeImage.read(new java.io.ByteArrayInputStream(data.png()));
-            if (img.getWidth() != 64 || img.getHeight() != 64) {
+            if (!Resolution.valide(img.getWidth(), img.getHeight())) {
                 img.close();
                 return null;
             }
@@ -119,10 +117,10 @@ public final class SkinComposer {
         NativeImage jambes = charger(p.jambes());
         if (tete == null || corps == null || jambes == null) return null;
 
-        NativeImage out = new NativeImage(64, 64, true);
-        copier(tete, out, TETE);
-        copier(corps, out, CORPS);
-        copier(jambes, out, JAMBES);
+        int taille = taille(tete, corps, jambes);
+        NativeImage out = new NativeImage(taille, taille, true);
+        assembler(tete, corps, jambes, out);
+        elaguer();
 
         ResourceLocation rl = CitizenPersonnage.id("compose/" + cle);
         Minecraft.getInstance().getTextureManager().register(rl, new DynamicTexture(out));
@@ -131,7 +129,7 @@ public final class SkinComposer {
         return s;
     }
 
-    /** Aperçu : une seule texture mise à jour à chaque changement (pas de fuite mémoire en parcourant les 2000 skins). */
+    /** Aperçu : une seule texture mise à jour à chaque changement (pas de fuite mémoire en parcourant le catalogue). */
     @Nullable
     public static PlayerSkin apercu(Personnage p) {
         String cle = p.cleSkin();
@@ -140,28 +138,43 @@ public final class SkinComposer {
         NativeImage corps = charger(p.corps());
         NativeImage jambes = charger(p.jambes());
         if (tete == null || corps == null || jambes == null) return apercuSkin;
-        if (apercuTexture == null) {
-            apercuTexture = new DynamicTexture(new NativeImage(64, 64, true));
-            ResourceLocation rl = CitizenPersonnage.id("compose/apercu");
+        int taille = taille(tete, corps, jambes);
+        ResourceLocation rl = CitizenPersonnage.id("compose/apercu");
+        if (apercuTexture == null || apercuTexture.getPixels() == null || apercuTexture.getPixels().getWidth() != taille) {
+            // Nouvelle taille : register() remplace et libère l'ancienne texture.
+            apercuTexture = new DynamicTexture(new NativeImage(taille, taille, true));
             Minecraft.getInstance().getTextureManager().register(rl, apercuTexture);
             apercuSkin = new PlayerSkin(rl, null, null, null, PlayerSkin.Model.WIDE, true);
         }
         NativeImage px = apercuTexture.getPixels();
         if (px == null) return null;
-        px.fillRect(0, 0, 64, 64, 0);
-        copier(tete, px, TETE);
-        copier(corps, px, CORPS);
-        copier(jambes, px, JAMBES);
+        px.fillRect(0, 0, taille, taille, 0);
+        assembler(tete, corps, jambes, px);
+        elaguer();
         apercuTexture.upload();
         apercuCle = cle;
         return apercuSkin;
     }
 
+    private static int taille(NativeImage a, NativeImage b, NativeImage c) {
+        return Math.max(a.getWidth(), Math.max(b.getWidth(), c.getWidth()));
+    }
+
+    private static void assembler(NativeImage tete, NativeImage corps, NativeImage jambes, NativeImage out) {
+        copier(tete, out, TETE);
+        copier(corps, out, CORPS);
+        copier(jambes, out, JAMBES);
+    }
+
+    /** Copie les zones (données en coordonnées 64x64) en tenant compte de la taille de chaque image. */
     private static void copier(NativeImage src, NativeImage dst, int[][] zones) {
+        int ts = src.getWidth(), td = dst.getWidth();
+        int f = td / 64;
         for (int[] z : zones) {
-            for (int y = z[1]; y < z[3]; y++) {
-                for (int x = z[0]; x < z[2]; x++) {
-                    dst.setPixelRGBA(x, y, src.getPixelRGBA(x, y));
+            for (int y = z[1] * f; y < z[3] * f; y++) {
+                int sy = y * ts / td;
+                for (int x = z[0] * f; x < z[2] * f; x++) {
+                    dst.setPixelRGBA(x, y, src.getPixelRGBA(x * ts / td, sy));
                 }
             }
         }
@@ -178,16 +191,37 @@ public final class SkinComposer {
         }
         try (InputStream in = res.get().open()) {
             img = NativeImage.read(in);
-            if (img.getWidth() != 64 || img.getHeight() != 64) {
-                CitizenPersonnage.LOGGER.warn("Skin {} ignoré : il doit faire 64x64", source(index));
+            if (!Resolution.valide(img.getWidth(), img.getHeight())) {
+                CitizenPersonnage.LOGGER.warn("Skin {} ignoré : il doit être carré, de 64x64 à 1024x1024 ({}x{})",
+                        source(index), img.getWidth(), img.getHeight());
                 img.close();
                 return null;
             }
-            SOURCES.put(index, img);
+            garder(index, img);
             return img;
         } catch (Exception e) {
             CitizenPersonnage.LOGGER.error("Lecture du skin {} impossible", source(index), e);
             return null;
+        }
+    }
+
+    private static void garder(int index, NativeImage img) {
+        SOURCES.put(index, img);
+        pixelsSources += (long) img.getWidth() * img.getHeight();
+    }
+
+    /**
+     * Libère les skins sources les plus anciens au-delà de la limite de mémoire.
+     * Appelé seulement après un assemblage, pour ne jamais libérer une image en cours d'utilisation.
+     */
+    private static void elaguer() {
+        Iterator<Map.Entry<Integer, NativeImage>> it = SOURCES.entrySet().iterator();
+        // On garde toujours les 3 dernières utilisées (tête, corps, jambes).
+        while (pixelsSources > PIXELS_MAX && SOURCES.size() > 3 && it.hasNext()) {
+            NativeImage img = it.next().getValue();
+            pixelsSources -= (long) img.getWidth() * img.getHeight();
+            img.close();
+            it.remove();
         }
     }
 
@@ -206,5 +240,6 @@ public final class SkinComposer {
         apercuPerso = null;
         SOURCES.values().forEach(NativeImage::close);
         SOURCES.clear();
+        pixelsSources = 0;
     }
 }

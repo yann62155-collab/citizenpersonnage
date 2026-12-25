@@ -10,6 +10,7 @@ public final class Config {
     public static final ModConfigSpec.BooleanValue NOMS_UNIQUES;
     public static final ModConfigSpec.ConfigValue<String> MESSAGE_RECENSEMENT;
     public static final ModConfigSpec.IntValue MAX_STAFF;
+    public static final ModConfigSpec.IntValue RESOLUTION_MAX_SKIN_PERSO;
     public static final ModConfigSpec.IntValue MAX_AUTORISE;
     public static final ModConfigSpec.BooleanValue MODIFICATION_SKIN;
     public static final ModConfigSpec.BooleanValue INVENTAIRE_PAR_PERSONNAGE;
@@ -38,6 +39,10 @@ public final class Config {
                 .comment("Les joueurs peuvent changer l'apparence de leur personnage avec /personnage skin",
                         "(catalogue, leur propre skin, ou un skin perso depuis un fichier PNG ou un lien). Le staff OP peut toujours.")
                 .define("modificationSkin", true);
+        RESOLUTION_MAX_SKIN_PERSO = b
+                .comment("Taille maximale des skins perso envoyés par fichier ou par lien : 64, 128, 256, 512 ou 1024.",
+                        "1024 = skins HD acceptés. Une valeur plus basse limite ce que chaque joueur télécharge en se connectant.")
+                .defineInRange("resolutionMaxSkinPerso", 1024, 64, 1024);
         INVENTAIRE_PAR_PERSONNAGE = b
                 .comment("Chaque personnage a son propre inventaire (armure et main secondaire comprises) et son propre coffre de l'Ender.")
                 .define("inventaireParPersonnage", true);

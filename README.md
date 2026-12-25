@@ -11,7 +11,7 @@ Mod NeoForge **21.1.215** (Minecraft 1.21.1, Java 21) pour le serveur RP Citizen
    casque ni cagoule**), avec un aperçu 3D, des flèches ±1 / ±10, un numéro à taper et des boutons « Hasard ».
    → 2000 × 2000 × 2000 combinaisons possibles.
 3. Ou il choisit **« Mon propre skin »** : il garde le skin de son compte Minecraft.
-   Ou **« Skin perso »** : il importe un skin PNG 64×64 depuis un **fichier** de son ordinateur
+   Ou **« Skin perso »** : il importe un skin PNG (64×64 jusqu'à 1024×1024 en HD) depuis un **fichier** de son ordinateur
    (bouton « Choisir un fichier PNG… » ou glisser-déposer dans la fenêtre du jeu ; sur Mac, glisser-déposer uniquement)
    ou depuis un **lien** (image directe, ou page NameMC `namemc.com/skin/…`). Modèle bras larges (Steve) ou bras fins (Alex).
 4. Il entre son **prénom** et son **nom** (lettres, accents, tiret, apostrophe ; 2 à 20 caractères,
@@ -38,7 +38,7 @@ Changer l'apparence de son personnage (le prénom et le nom ne changent pas) :
 - `/personnage skin` — ouvre l'écran d'apparence (skins du royaume, son propre skin, ou skin perso depuis un fichier ou un lien).
 - `/personnage skin lien <lien>` · `/personnage skin lien_bras_fins <lien>` — skin perso depuis un lien (marche aussi sans le mod, ex. console).
 - `/personnage skin numeros <tête> <corps> <jambes>` · `/personnage skin monskin`
-- Le serveur vérifie chaque skin perso (PNG 64×64, 1 Mo max) et le réenregistre avant de l'envoyer aux autres joueurs.
+- Le serveur vérifie chaque skin perso (PNG carré de 64×64 à 1024×1024, 4 Mo max reçus, 2 Mo max une fois réenregistré) et le réenregistre avant de l'envoyer aux autres joueurs.
 
 Plusieurs personnages (staff OP et joueurs autorisés) :
 - `/personnage` — ouvre l'écran « Tes personnages » (jouer, nouveau, supprimer).
@@ -78,6 +78,7 @@ Admins (OP niveau 2) :
 - `nomsUniques` (true)
 - `maxPersonnagesStaff` (5) — personnages max pour le staff OP (1 = pas de multi-personnages pour le staff).
 - `maxPersonnagesAutorises` (3) — valeur par défaut de `/cperso autoriser`.
+- `resolutionMaxSkinPerso` (1024) — taille max des skins perso : 64, 128, 256, 512 ou 1024.
 - `modificationSkin` (true) — les joueurs peuvent changer l'apparence de leur personnage (`/personnage skin`). Le staff OP peut toujours.
 - `inventaireParPersonnage` (true) — un inventaire et un coffre de l'Ender par personnage.
 - `messageRecensement`
@@ -92,9 +93,21 @@ Admins (OP niveau 2) :
 ## Skins
 Générés par `tools/gen_skins.py` (Python + Pillow) dans
 `src/main/resources/assets/citizenpersonnage/textures/skins/s0001.png … s2000.png`.
-Pour en générer plus : `python3 tools/gen_skins.py src/main/resources/assets/citizenpersonnage/textures/skins 3000 src/main/java/fr/citizen/personnage/SkinCatalog.java`.
-On peut aussi remplacer ou ajouter des PNG 64×64 (format classique) à la main en gardant la numérotation
-et en mettant à jour `SkinCatalog.COUNT`. Aperçu : `docs/apercu_skins.png`.
+Pour en générer plus : `python3 tools/gen_skins.py src/main/resources/assets/citizenpersonnage/textures/skins 3000`.
+Aperçu : `docs/apercu_skins.png`.
+
+### Skins HD (jusqu'à 1024×1024)
+- Tailles acceptées : 64×64, 128×128, 256×256, 512×512 et 1024×1024 (même disposition qu'un skin
+  Minecraft classique, en plus grand).
+- **Ajouter des skins au catalogue** : déposer les PNG à la suite dans le dossier des skins
+  (`s2001.png`, `s2002.png`…) puis recompiler. Le mod compte les fichiers lui-même au démarrage.
+- **Remplacer un skin** : remplacer le fichier du même numéro (ou le fournir dans un pack de ressources).
+- Tête, corps et jambes peuvent venir de skins de tailles différentes : le skin final prend la plus grande
+  taille, les parties plus petites sont agrandies sans flou.
+- Un PNG 1024×1024 pèse beaucoup plus lourd qu'un 64×64 : garder un nombre raisonnable de skins HD
+  dans le catalogue pour que le .jar reste léger à télécharger.
+- Skins perso (fichier ou lien) : jusqu'à 1024×1024, réglable avec `resolutionMaxSkinPerso` dans la config serveur.
+- Les joueurs console voient toujours les skins d'origine (limite de Geyser).
 
 ## Compilation
 GitHub Actions (`.github/workflows/build.yml`) : le .jar est publié en Release à chaque push sur `main`.

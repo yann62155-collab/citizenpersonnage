@@ -1,6 +1,7 @@
 package fr.citizen.personnage.client;
 
 import com.mojang.blaze3d.platform.NativeImage;
+import fr.citizen.personnage.data.Resolution;
 import fr.citizen.personnage.data.SkinData;
 import fr.citizen.personnage.server.SkinsServeur;
 
@@ -20,7 +21,7 @@ import java.util.concurrent.CompletionException;
 final class SkinFichiers {
     private SkinFichiers() {}
 
-    private static final int TAILLE_MAX = 1024 * 1024;
+    private static final int TAILLE_MAX = 4 * 1024 * 1024;
 
     private static final HttpClient HTTP = HttpClient.newBuilder()
             .followRedirects(HttpClient.Redirect.NORMAL)
@@ -34,16 +35,16 @@ final class SkinFichiers {
         }
     }
 
-    /** Vérifie l'image (PNG 64x64) et la réenregistre en PNG propre. */
+    /** Vérifie l'image (skin carré de 64x64 à 1024x1024). Le serveur la réenregistre ensuite proprement. */
     static SkinData lire(byte[] octets, boolean fin) {
         if (octets.length == 0) throw new Erreur("Fichier vide.");
-        if (octets.length > TAILLE_MAX) throw new Erreur("Image trop lourde (1 Mo maximum).");
+        if (octets.length > TAILLE_MAX) throw new Erreur("Image trop lourde (4 Mo maximum).");
         try (NativeImage img = NativeImage.read(new ByteArrayInputStream(octets))) {
             int l = img.getWidth(), h = img.getHeight();
-            if (l == 64 && h == 32) throw new Erreur("Ancien format 64×32 : il faut un skin 64×64.");
-            if (l != 64 || h != 64) throw new Erreur("Un skin doit faire 64×64 pixels (celui-ci : " + l + "×" + h + ").");
-            byte[] png = img.asByteArray();
-            if (png.length > SkinData.TAILLE_MAX) throw new Erreur("Image trop lourde.");
+            if (!Resolution.valide(l, h)) throw new Erreur(Resolution.erreur(l, h, Resolution.MAX));
+            // Le PNG d'origine est en général bien plus léger qu'un PNG réenregistré par le jeu.
+            byte[] png = estPng(octets) && octets.length <= SkinData.TAILLE_MAX ? octets : img.asByteArray();
+            if (png.length > SkinData.TAILLE_MAX) throw new Erreur("Image trop lourde (2 Mo maximum).");
             return new SkinData(png, fin);
         } catch (Erreur e) {
             throw e;
@@ -55,7 +56,7 @@ final class SkinFichiers {
     static SkinData lireFichier(Path fichier, boolean fin) {
         try {
             if (!Files.isRegularFile(fichier)) throw new Erreur("Fichier introuvable.");
-            if (Files.size(fichier) > TAILLE_MAX) throw new Erreur("Image trop lourde (1 Mo maximum).");
+            if (Files.size(fichier) > TAILLE_MAX) throw new Erreur("Image trop lourde (4 Mo maximum).");
             return lire(Files.readAllBytes(fichier), fin);
         } catch (Erreur e) {
             throw e;
@@ -85,7 +86,7 @@ final class SkinFichiers {
             try (InputStream in = rep.body()) {
                 if (rep.statusCode() != 200) throw new Erreur("Le lien ne répond pas (erreur " + rep.statusCode() + ").");
                 byte[] octets = in.readNBytes(TAILLE_MAX + 1);
-                if (octets.length > TAILLE_MAX) throw new Erreur("Image trop lourde (1 Mo maximum).");
+                if (octets.length > TAILLE_MAX) throw new Erreur("Image trop lourde (4 Mo maximum).");
                 return octets;
             } catch (Erreur e) {
                 throw e;
@@ -93,6 +94,10 @@ final class SkinFichiers {
                 throw new Erreur("Téléchargement impossible.");
             }
         });
+    }
+
+    private static boolean estPng(byte[] o) {
+        return o.length > 8 && (o[0] & 0xFF) == 0x89 && o[1] == 'P' && o[2] == 'N' && o[3] == 'G';
     }
 
     /** Message à afficher pour une erreur venant d'un CompletableFuture. */

@@ -7,7 +7,8 @@ Produit N skins Minecraft 64x64 (format classique, bras de 4 px) :
   manches, jambières) restent entièrement transparents.
 Chaque skin est déterministe (graine = numéro), et les doublons sont écartés.
 
-Usage : python3 gen_skins.py <dossier_sortie> <nombre> <fichier_java_count>
+Usage : python3 gen_skins.py <dossier_sortie> <nombre>
+(le mod compte lui-même les skins présents au démarrage)
 """
 import hashlib
 import os
@@ -509,7 +510,7 @@ def preview(img, scale=4):
 
 
 def main():
-    outdir, count, java_out = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+    outdir, count = sys.argv[1], int(sys.argv[2])
     os.makedirs(outdir, exist_ok=True)
     seen = set()
     seed = 0
@@ -534,13 +535,7 @@ def main():
     sheet = Image.new("RGBA", (cols * 72, rows * 136), (34, 26, 20, 255))
     for i, im in enumerate(sheet_imgs):
         sheet.paste(im, ((i % cols) * 72 + 4, (i // cols) * 136 + 4), im)
-    sheet.save(os.path.join(os.path.dirname(java_out) if False else ".", "apercu_skins.png"))
-    with open(java_out, "w", encoding="utf-8") as f:
-        f.write("package fr.citizen.personnage;\n\n"
-                "/** Généré par tools/gen_skins.py : ne pas modifier à la main. */\n"
-                "public final class SkinCatalog {\n"
-                "    public static final int COUNT = %d;\n\n"
-                "    private SkinCatalog() {}\n}\n" % made)
+    sheet.save("apercu_skins.png")
     print("skins générés :", made, "(graines essayées :", seed, ")")
 
 

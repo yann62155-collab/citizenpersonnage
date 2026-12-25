@@ -8,12 +8,12 @@ import net.minecraft.network.codec.StreamCodec;
 import java.util.Arrays;
 
 /**
- * Skin personnalisé d'un personnage (fichier PNG ou lien) : l'image PNG 64x64 et le modèle de bras.
+ * Skin personnalisé d'un personnage (fichier PNG ou lien) : l'image PNG (64x64 à 1024x1024) et le modèle de bras.
  * Une image vide = pas de skin personnalisé.
  */
 public record SkinData(byte[] png, boolean fin) {
-    /** Taille maximale d'un skin envoyé (un PNG 64x64 fait en général moins de 10 Ko). */
-    public static final int TAILLE_MAX = 65536;
+    /** Taille maximale d'un skin envoyé (un PNG 64x64 fait moins de 10 Ko, un 1024x1024 quelques centaines de Ko). */
+    public static final int TAILLE_MAX = 2 * 1024 * 1024;
 
     public static final SkinData AUCUN = new SkinData(new byte[0], false);
 

@@ -125,7 +125,7 @@ public class SkinPersoScreen extends Screen {
                 PointerBuffer filtres = stack.mallocPointer(1);
                 filtres.put(stack.UTF8("*.png"));
                 filtres.flip();
-                chemin = TinyFileDialogs.tinyfd_openFileDialog("Choisis ton skin (PNG 64×64)", null, filtres, "Skin PNG", false);
+                chemin = TinyFileDialogs.tinyfd_openFileDialog("Choisis ton skin (PNG 64×64 à 1024×1024)", null, filtres, "Skin PNG", false);
             } catch (Throwable e) {
                 fr.citizen.personnage.CitizenPersonnage.LOGGER.warn("Fenêtre de choix de fichier impossible", e);
             }
@@ -206,7 +206,7 @@ public class SkinPersoScreen extends Screen {
         super.render(g, mouseX, mouseY, partialTick);
         g.drawCenteredString(font, "⚜ Skin personnalisé ⚜", px + pw / 2, py + 7, OR);
         int cx = px + 150;
-        g.drawString(font, "Depuis un fichier PNG 64×64 :", cx, py + 34, PARCHEMIN, false);
+        g.drawString(font, "Depuis un fichier PNG (64×64 à 1024×1024) :", cx, py + 34, PARCHEMIN, false);
         g.drawString(font, "(ou glisse-le dans la fenêtre du jeu)", cx, py + 70, GRISE, false);
         g.drawString(font, "Depuis un lien (NameMC, image…) :", cx, py + 92, PARCHEMIN, false);
         if (!message.isEmpty()) {

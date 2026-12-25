@@ -165,7 +165,14 @@ public final class ServerEvents {
         if (f == null) return;
         PersonnageData data = PersonnageData.get(sp.server);
         java.util.List<SkinData> skins = new java.util.ArrayList<>();
-        for (int i = 0; i < f.liste().size(); i++) skins.add(data.skin(sp.getUUID(), i));
+        // Les skins HD peuvent être lourds : au-delà de 4 Mo, seul l'aperçu du personnage joué est garanti.
+        long budget = 4L * 1024 * 1024;
+        for (int i = 0; i < f.liste().size(); i++) {
+            SkinData s = data.skin(sp.getUUID(), i);
+            if (i != f.actif() && s.png().length > budget) s = SkinData.AUCUN;
+            budget -= s.png().length;
+            skins.add(s);
+        }
         envoyer(sp, new Network.OuvrirChoix(new java.util.ArrayList<>(f.liste()), skins, f.actif(), maxPersonnages(sp), obligatoire, message));
     }
 

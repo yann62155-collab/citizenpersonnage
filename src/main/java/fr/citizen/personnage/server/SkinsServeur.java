@@ -1,5 +1,7 @@
 package fr.citizen.personnage.server;
 
+import fr.citizen.personnage.Config;
+import fr.citizen.personnage.data.Resolution;
 import fr.citizen.personnage.data.SkinData;
 
 import javax.annotation.Nullable;
@@ -22,8 +24,8 @@ import java.util.concurrent.CompletableFuture;
 public final class SkinsServeur {
     private SkinsServeur() {}
 
-    /** Taille maximale d'un fichier téléchargé. */
-    private static final int TELECHARGEMENT_MAX = 1024 * 1024;
+    /** Taille maximale d'un fichier reçu ou téléchargé (avant recompression). */
+    private static final int TELECHARGEMENT_MAX = 4 * 1024 * 1024;
 
     private static final HttpClient HTTP = HttpClient.newBuilder()
             .followRedirects(HttpClient.Redirect.NORMAL)
@@ -42,12 +44,12 @@ public final class SkinsServeur {
     }
 
     /**
-     * Vérifie que l'image est un PNG 64x64 et la réenregistre proprement
+     * Vérifie que l'image est un skin carré (64x64 à 1024x1024) et la réenregistre proprement
      * (aucune donnée cachée n'est gardée ni renvoyée aux autres joueurs).
      */
     public static Resultat nettoyer(byte[] octets, boolean fin) {
         if (octets == null || octets.length == 0) return Resultat.erreur("Aucune image reçue.");
-        if (octets.length > TELECHARGEMENT_MAX) return Resultat.erreur("Image trop lourde (1 Mo maximum).");
+        if (octets.length > TELECHARGEMENT_MAX) return Resultat.erreur("Image trop lourde (4 Mo maximum).");
         try (ImageInputStream in = ImageIO.createImageInputStream(new ByteArrayInputStream(octets))) {
             Iterator<ImageReader> lecteurs = ImageIO.getImageReaders(in);
             if (!lecteurs.hasNext()) return Resultat.erreur("Ce fichier n'est pas une image PNG.");
@@ -55,26 +57,35 @@ public final class SkinsServeur {
             try {
                 lecteur.setInput(in, true, true);
                 int l = lecteur.getWidth(0), h = lecteur.getHeight(0);
-                if (l == 64 && h == 32) {
-                    return Resultat.erreur("Ce skin est à l'ancien format 64×32 : il faut un skin 64×64.");
-                }
-                if (l != 64 || h != 64) {
-                    return Resultat.erreur("Un skin doit faire 64×64 pixels (celui-ci fait " + l + "×" + h + ").");
-                }
+                int max = resolutionMax();
+                if (!Resolution.valide(l, h) || l > max) return Resultat.erreur(Resolution.erreur(l, h, max));
                 BufferedImage src = lecteur.read(0);
-                BufferedImage img = new BufferedImage(64, 64, BufferedImage.TYPE_INT_ARGB);
+                BufferedImage img = new BufferedImage(l, l, BufferedImage.TYPE_INT_ARGB);
                 img.getGraphics().drawImage(src, 0, 0, null);
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
                 ImageIO.write(img, "png", out);
                 byte[] png = out.toByteArray();
-                if (png.length > SkinData.TAILLE_MAX) return Resultat.erreur("Image trop lourde.");
+                if (png.length > SkinData.TAILLE_MAX) return Resultat.erreur("Image trop lourde une fois enregistrée (2 Mo maximum).");
                 return Resultat.ok(new SkinData(png, fin));
             } finally {
                 lecteur.dispose();
             }
         } catch (Exception e) {
-            return Resultat.erreur("Image illisible : utilise un skin PNG 64×64.");
+            return Resultat.erreur("Image illisible : utilise un skin PNG (64×64 à 1024×1024).");
         }
+    }
+
+    /** Taille maximale réglée dans la config (arrondie à une taille acceptée). */
+    public static int resolutionMax() {
+        int v;
+        try {
+            v = Config.RESOLUTION_MAX_SKIN_PERSO.get();
+        } catch (IllegalStateException e) {
+            v = Resolution.MAX;
+        }
+        int r = Resolution.MIN;
+        while (r * 2 <= v && r * 2 <= Resolution.MAX) r *= 2;
+        return r;
     }
 
     /**
@@ -117,7 +128,7 @@ public final class SkinsServeur {
             }
             try (InputStream in = rep.body()) {
                 byte[] octets = in.readNBytes(TELECHARGEMENT_MAX + 1);
-                if (octets.length > TELECHARGEMENT_MAX) return Resultat.erreur("Image trop lourde (1 Mo maximum).");
+                if (octets.length > TELECHARGEMENT_MAX) return Resultat.erreur("Image trop lourde (4 Mo maximum).");
                 return nettoyer(octets, fin);
             } catch (Exception e) {
                 return Resultat.erreur("Téléchargement impossible.");
