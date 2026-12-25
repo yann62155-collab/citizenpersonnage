@@ -20,6 +20,7 @@ import net.minecraft.commands.arguments.EntityArgument;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.ClickEvent;
+import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.Style;
@@ -56,6 +57,9 @@ public final class ServerEvents {
     /** Joueurs bloqués (création ou choix du personnage) → position où ils sont maintenus. */
     private static final Map<UUID, Ancre> BLOQUES = new ConcurrentHashMap<>();
     private static final Random RANDOM = new Random();
+    /** Demandes de changement de skin envoyées par un admin : joueur → fin de validité (ms). */
+    private static final Map<UUID, Long> DEMANDES_SKIN = new ConcurrentHashMap<>();
+    private static final long DUREE_DEMANDE_MS = 15 * 60 * 1000L;
     public static final String TAG_PERSISTANT = "CitizenPersonnage";
 
     private enum Mode { CREATION_OBLIGATOIRE, CREATION_SUPPLEMENTAIRE, CHOIX }
@@ -296,7 +300,7 @@ public final class ServerEvents {
         SkinData skin = SkinData.AUCUN;
         if (actuel == null || enCreation(sp)) {
             erreur = "Crée ou choisis d'abord ton personnage.";
-        } else if (!Config.lire(Config.MODIFICATION_SKIN, true) && !sp.hasPermissions(2)) {
+        } else if (!Config.lire(Config.MODIFICATION_SKIN, true) && !sp.hasPermissions(2) && !demandeSkinActive(sp)) {
             erreur = "La modification du skin est désactivée sur ce serveur.";
         } else if (Liaisons.enCours(sp)) {
             erreur = "Un changement de personnage est en cours, patiente un instant.";
@@ -315,6 +319,7 @@ public final class ServerEvents {
             }
             return erreur;
         }
+        DEMANDES_SKIN.remove(sp.getUUID());
         data.modifierSkinActif(sp.getUUID(), p, skin);
         appliquer(sp, p);
         CitizenPersonnage.LOGGER.info("Skin modifié : {} ({}) → {}", sp.getGameProfile().getName(), p.nomComplet(), p.descriptionSkin());
@@ -341,6 +346,50 @@ public final class ServerEvents {
         sp.sendSystemMessage(Component.literal("/personnage skin numeros <tête> <corps> <jambes>").withStyle(ChatFormatting.WHITE));
         sp.sendSystemMessage(Component.literal("/personnage skin monskin").withStyle(ChatFormatting.WHITE));
         return 1;
+    }
+
+    /** Un admin a demandé à ce joueur de changer son skin (valable 15 minutes). */
+    private static boolean demandeSkinActive(ServerPlayer sp) {
+        Long fin = DEMANDES_SKIN.get(sp.getUUID());
+        if (fin == null) return false;
+        if (System.currentTimeMillis() > fin) {
+            DEMANDES_SKIN.remove(sp.getUUID());
+            return false;
+        }
+        return true;
+    }
+
+    /** /cperso skin <joueurs> : le joueur reçoit un message cliquable qui ouvre la modification de son skin. */
+    private static int cmdDemanderSkin(CommandContext<CommandSourceStack> c, java.util.Collection<ServerPlayer> cibles) {
+        PersonnageData data = PersonnageData.get(c.getSource().getServer());
+        int n = 0;
+        for (ServerPlayer cible : cibles) {
+            Personnage p = data.get(cible.getUUID());
+            if (p == null || enCreation(cible)) {
+                c.getSource().sendFailure(Component.literal(cible.getGameProfile().getName()
+                        + " n'a pas encore de personnage : demande ignorée."));
+                continue;
+            }
+            DEMANDES_SKIN.put(cible.getUUID(), System.currentTimeMillis() + DUREE_DEMANDE_MS);
+            MutableComponent bouton = Component.literal("[ Modifier mon skin ]").withStyle(Style.EMPTY
+                    .withColor(ChatFormatting.AQUA).withBold(true)
+                    .withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/personnage skin"))
+                    .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT,
+                            Component.literal("Clique pour ouvrir la modification de ton skin"))));
+            cible.sendSystemMessage(Component.literal("⚜ ").withStyle(ChatFormatting.GOLD)
+                    .append(Component.literal("Le staff te demande de modifier l'apparence de ")
+                            .withStyle(ChatFormatting.YELLOW))
+                    .append(Component.literal(p.nomComplet()).withStyle(ChatFormatting.GOLD))
+                    .append(Component.literal(". ").withStyle(ChatFormatting.YELLOW))
+                    .append(bouton));
+            n++;
+        }
+        int total = n;
+        if (total > 0) {
+            c.getSource().sendSuccess(() -> Component.literal("Demande de changement de skin envoyée à "
+                    + total + " joueur(s). Elle reste valable 15 minutes."), true);
+        }
+        return total;
     }
 
     private static int cmdSkinNumeros(CommandContext<CommandSourceStack> c, int t, int co, int j) throws CommandSyntaxException {
@@ -642,6 +691,9 @@ public final class ServerEvents {
                                             : n + " n'était pas autorisé."), true);
                                     return ok ? 1 : 0;
                                 })))
+                .then(Commands.literal("skin")
+                        .then(Commands.argument("joueurs", EntityArgument.players())
+                                .executes(c -> cmdDemanderSkin(c, EntityArgument.getPlayers(c, "joueurs")))))
                 .then(Commands.literal("autorises").executes(ServerEvents::cmdAutorises))
                 .then(Commands.literal("recensement")
                         .then(Commands.literal("definir").executes(ServerEvents::cmdDefinirRecensement))

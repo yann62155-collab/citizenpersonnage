@@ -68,6 +68,7 @@ Admins (OP niveau 2) :
 - `/cperso recensement retirer`
 - `/cperso reset <joueurs>` — supprime tous ses personnages et renvoie le joueur à la création.
 - `/cperso info <joueur>` — prénom, nom et numéros de skin.
+- `/cperso skin <joueurs>` — demande au joueur de changer son skin : il reçoit un message, un clic ouvre la modification (skin perso jusqu'à 1024×1024). Valable 15 minutes, même si la modification du skin est désactivée.
 - `/cperso stats`
 
 ## Configuration
